@@ -1,56 +1,111 @@
-# Welcome to your Expo app 👋
+# WebRTC Mobile
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Khung phát triển ứng dụng nhắn tin và gọi thoại/video. Repo dùng Expo SDK 58, React Native, TypeScript strict và Expo Router.
 
-## Get started
+## Chạy dự án
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```sh
+npm ci
+npx expo start
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Nhấn `w` để mở bản web hoặc quét mã QR bằng Expo Go tương thích SDK 58. Để đặt các URL tích hợp, sao chép `.env.example` sang `.env` rồi khởi động lại Expo. `app.config.ts` chuyển `API_URL`, `SIGNALING_URL` và `TURN_URL` vào `extra`; `src/config/env.ts` đọc các giá trị đó. Các URL xuất hiện trong cấu hình client nên chỉ dùng cho endpoint công khai.
 
-### Other setup steps
+```sh
+npx expo lint
+npx tsc --noEmit
+npm run format
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Expo tạo kiểu route trong `.expo/types/` khi khởi động. Chạy lại Expo sau khi thêm route nếu TypeScript còn dùng danh sách cũ.
 
-## Learn more
+## Thử luồng mock
 
-To learn more about developing your project with Expo, look at the following resources:
+1. Đăng nhập bằng email hoặc số điện thoại bất kỳ và mật khẩu từ 8 ký tự. Có thể thử Đăng ký hoặc Tiếp tục với Google để vào cùng luồng OTP.
+2. Điền `123456` ở màn Xác thực OTP. Chọn tên hiển thị ở Thiết lập hồ sơ.
+3. Chọn **Cấp quyền** để vào Trò chuyện. Chọn **Từ chối** để thử lại hoặc tiếp tục từ màn Quyền bị từ chối.
+4. Từ Trò chuyện, mở hội thoại Lan Anh hoặc Nhóm Dự án Q4. Tab Cuộc gọi có các điểm vào mô phỏng cuộc gọi đi, đến và nhóm. Các màn gọi mở toàn màn hình.
+5. Vào **Cá nhân → Cài đặt → Đăng xuất** để quay lại Đăng nhập. Có thể mở `/dev/components` trước khi đăng nhập để xem bộ component.
+6. Ở Đăng nhập, chọn **Quên mật khẩu? → Gửi mã OTP → Xác thực → Đặt lại mật khẩu** để thử nhánh khôi phục.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+Mock auth phản hồi sau 400 ms. Native lưu phiên bằng SecureStore, còn web lưu phiên demo bằng localStorage. OTP đang chờ chỉ tồn tại trong bộ nhớ. Tiến độ sau OTP được lưu cùng phiên để có thể tiếp tục thiết lập sau khi mở lại app. Các nút Google, đặt lại mật khẩu và cấp quyền chạy luồng mô phỏng. Màn login dùng frame [Đăng nhập trong Figma](https://www.figma.com/design/0r0NgKHjmxTy9uHfdEWM0E/WebRTC-Mobile-App-%E2%80%93-Prototype?node-id=7-40) và tên tạm **WebRTC**. Ô mật khẩu có viền lime khi focus và hỗ trợ hiện hoặc ẩn mật khẩu.
 
-## Join the community
+## Cấu trúc và file bàn giao
 
-Join our community of developers creating universal apps.
+```text
+.env.example
+.prettierrc.json
+app.config.ts
+eslint.config.js
+assets/login/
+  inner-ring.svg, outer-ring.svg, waves.svg
+src/
+  app/
+    _layout.tsx, index.tsx
+    (auth)/
+      _layout.tsx, login.tsx, register.tsx, otp.tsx
+      forgot-password.tsx, reset-password.tsx, profile-setup.tsx
+      permissions.tsx, permission-denied.tsx
+    (tabs)/
+      _layout.tsx, chats/index.tsx, calls/index.tsx, contacts/index.tsx, me/index.tsx
+    chat/
+      new.tsx, [id]/index.tsx, [id]/info.tsx
+    user-search.tsx
+    profile/edit.tsx
+    settings/index.tsx, settings/blocked.tsx
+    call/
+      _layout.tsx, outgoing.tsx, incoming.tsx, voice.tsx, video.tsx
+      group.tsx, reconnecting.tsx, screen-share.tsx, ended.tsx
+    dev/components.tsx
+  components/
+    placeholder-screen.tsx
+    ui/
+      index.ts, avatar.tsx, button.tsx, card.tsx, chip.tsx, empty-state.tsx
+      header.tsx, icon-button.tsx, list-row.tsx, screen-container.tsx
+      segmented-control.tsx, text-field.tsx, toggle.tsx
+  config/env.ts
+  features/
+    auth/
+      auth-layout.tsx, auth-provider.tsx, login-screen.tsx
+      onboarding-screens.tsx, use-mock-action.ts
+    call/call-layout.tsx, call/screens.tsx
+    call-history/calls-screen.tsx
+    chat/screens.tsx
+    contacts/screens.tsx
+    foundation/
+      root-layout.tsx, tabs-layout.tsx, component-gallery-screen.tsx
+    settings/screens.tsx, settings/settings-store.ts
+  mocks/index.ts, mocks/auth-adapter.ts
+  services/
+    api-client.ts, auth-contract.ts, auth.ts, session-storage.ts
+    session-storage.web.ts, chat.ts, contact.ts, call.ts, not-implemented.ts
+  theme/index.ts
+  types/index.ts
+```
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+`src/app/` chứa các route và layout, mỗi file chỉ re-export component từ feature tương ứng. `src/types/` chứa hợp đồng dữ liệu chung. `src/services/api-client.ts` cung cấp `apiClient` dùng fetch và `createApiClient(adapter)` để dùng mock. `chatService`, `contactService` và `callService` khai báo điểm tích hợp và trả lỗi `NotImplemented`. Dữ liệu demo nằm trong `src/mocks/`. `app.json`, `package.json`, `package-lock.json` và `.gitignore` được cập nhật từ scaffold Expo.
+
+## Phân công và phần triển khai tiếp
+
+| Người | Thư mục feature                               | Phần triển khai tiếp                                                                                                                                                                                    |
+| ----- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A     | `call/`, `call-history/`                      | Module 3 và lịch sử cuộc gọi. Hoàn thiện UI các trạng thái gọi, cài `callService`, nối signaling/WebRTC, điều khiển media, chia sẻ màn hình và tải lịch sử từ dịch vụ.                                  |
+| B     | `chat/`, `contacts/`                          | Module 2 và Danh bạ của Module 4. Hoàn thiện inbox, khung chat, thông tin hội thoại, danh bạ và tìm kiếm. Cài `chatService` và `contactService` cho tin nhắn, subscription, lời mời và chặn người dùng. |
+| C     | `auth/`, `settings/` và phần khung dùng chung | Module 1 và 5. Tích hợp auth, Google, OTP và reset mật khẩu thật. Triển khai quyền hệ điều hành, chỉnh sửa hồ sơ, danh sách chặn và các điều khiển cài đặt còn lại.                                     |
+
+Mỗi người sửa feature được giao và route tương ứng. Tách PR riêng khi thay đổi `src/types/`, `src/theme/` hoặc `src/components/ui/` để cả nhóm cùng review.
+
+## Thêm màn hình
+
+1. Tạo component trong `src/features/<module>/`. Dùng PascalCase cho component và type, camelCase cho hàm và state, kebab-case cho file và route. Hook bắt đầu bằng `use`.
+2. Tạo route chỉ re-export component, ví dụ `export { MyScreen as default } from '@/features/my-module/my-screen';`. Dùng `Link`, `router` hoặc `useLocalSearchParams` từ `expo-router`. Với màn thuộc stack được bảo vệ, khai báo route trong `Stack.Protected` tương ứng.
+3. Dùng token và component chung từ `@/theme` và `@/components/ui`. Có thể bắt đầu với `PlaceholderScreen` cùng tiêu đề tiếng Việt, module, người phụ trách và các đường dẫn liên quan.
+4. Chạy lint và typecheck trước khi mở PR.
+
+## Nhánh và commit
+
+Luồng merge là `main ← dev ← feature/<tên>`. Tạo nhánh feature từ `dev`, mở PR về `dev` và gom các thay đổi ổn định để merge vào `main`. Commit theo Conventional Commits, ví dụ `feat(chat): add conversation list` hoặc `fix(auth): restore onboarding session`.
+
+## Phụ thuộc
+
+`@expo-google-fonts/inter` cung cấp năm weight Inter cho `expo-font`. `react-native-svg` là peer dependency của Lucide. AsyncStorage lưu cài đặt với Zustand persist, còn Expo SecureStore lưu phiên mock trên native. `eslint-config-expo` cung cấp cấu hình lint phù hợp SDK. `expo-image` có sẵn từ scaffold và hiển thị các SVG đã tải từ Figma.

@@ -1,0 +1,96 @@
+import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
+import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
+import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
+import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
+import { Inter_800ExtraBold } from '@expo-google-fonts/inter/800ExtraBold';
+import { useFonts } from 'expo-font';
+import { DarkTheme, Redirect, Stack, ThemeProvider } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+
+import { AuthProvider, useAuth } from '@/features/auth/auth-provider';
+import { colors } from '@/theme';
+
+void SplashScreen.preventAutoHideAsync().catch(() => {
+  // Fast Refresh or web can start after the native splash has disappeared.
+});
+
+const theme = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    primary: colors.lime,
+    background: colors.bg,
+    card: colors.surface,
+    text: colors.text,
+    border: colors.border,
+    notification: colors.coral,
+  },
+};
+
+function AppStack() {
+  const { status } = useAuth();
+  const [fontsLoaded, fontError] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    Inter_800ExtraBold,
+  });
+  const ready = status !== 'loading' && (fontsLoaded || Boolean(fontError));
+
+  useEffect(() => {
+    if (ready) SplashScreen.hide();
+  }, [ready]);
+
+  if (!ready) return null;
+
+  return (
+    <ThemeProvider value={theme}>
+      <StatusBar style="light" />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+        <Stack.Screen name="index" />
+        <Stack.Protected guard={status !== 'ready'}>
+          <Stack.Screen name="(auth)" />
+        </Stack.Protected>
+        <Stack.Protected guard={status === 'ready'}>
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="chat/[id]/index" options={{ title: 'Khung chat' }} />
+          <Stack.Screen name="chat/[id]/info" options={{ title: 'Thông tin hội thoại' }} />
+          <Stack.Screen name="chat/new" options={{ title: 'Trò chuyện mới' }} />
+          <Stack.Screen name="user-search" options={{ title: 'Tìm kiếm người dùng' }} />
+          <Stack.Screen name="profile/edit" options={{ title: 'Chỉnh sửa hồ sơ' }} />
+          <Stack.Screen name="settings/index" options={{ title: 'Cài đặt' }} />
+          <Stack.Screen name="settings/blocked" options={{ title: 'Người đã chặn' }} />
+          <Stack.Screen name="call" options={{ presentation: 'fullScreenModal' }} />
+        </Stack.Protected>
+        <Stack.Screen name="dev/components" options={{ title: 'Component dùng chung' }} />
+      </Stack>
+    </ThemeProvider>
+  );
+}
+
+export function RootLayout() {
+  return (
+    <AuthProvider>
+      <AppStack />
+    </AuthProvider>
+  );
+}
+
+export function EntryScreen() {
+  const { status } = useAuth();
+  switch (status) {
+    case 'loading':
+      return null;
+    case 'signed-out':
+      return <Redirect href="/login" />;
+    case 'profile-setup':
+      return <Redirect href="/profile-setup" />;
+    case 'permissions':
+      return <Redirect href="/permissions" />;
+    case 'ready':
+      return <Redirect href="/chats" />;
+  }
+}
