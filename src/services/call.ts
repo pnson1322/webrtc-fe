@@ -1,6 +1,5 @@
-import type { CallKind } from '@/types';
-
-import { notImplemented } from './not-implemented';
+import { mockCallAdapter } from '@/mocks/call-adapter';
+import type { CallKind, CallLog } from '@/types';
 
 export interface ActiveCall {
   callId: string;
@@ -8,45 +7,38 @@ export interface ActiveCall {
   kind: CallKind;
 }
 
+export interface CallEndSummaryPayload {
+  conversationId: string;
+  kind: CallKind;
+  isGroup: boolean;
+  durationSec: number;
+  quality?: CallLog['quality'];
+}
+
+export interface CallFeedbackInput {
+  stars: number;
+  tags: string[];
+}
+
 export interface CallService {
   startCall(conversationId: string, kind: CallKind): Promise<ActiveCall>;
   acceptCall(callId: string): Promise<void>;
   declineCall(callId: string): Promise<void>;
-  endCall(callId: string): Promise<void>;
+  endCall(callId: string, summary?: CallEndSummaryPayload): Promise<void>;
   /** Returns an unsubscribe callback. */
   onIncomingCall(listener: (call: ActiveCall) => void): () => void;
   toggleMic(callId: string, enabled: boolean): Promise<void>;
   toggleCamera(callId: string, enabled: boolean): Promise<void>;
   switchCamera(callId: string): Promise<void>;
+  toggleSpeaker(callId: string, enabled: boolean): Promise<void>;
+  toggleHold(callId: string, onHold: boolean): Promise<void>;
+  upgradeToVideo(callId: string): Promise<void>;
+  downgradeToVoice(callId: string): Promise<void>;
   startScreenShare(callId: string): Promise<void>;
+  stopScreenShare(callId: string): Promise<void>;
+  inviteParticipants(callId: string, userIds: string[]): Promise<void>;
+  submitFeedback(callId: string, feedback: CallFeedbackInput): Promise<void>;
+  getCallHistory(): Promise<CallLog[]>;
 }
 
-export const callService: CallService = {
-  async startCall() {
-    return notImplemented('callService.startCall');
-  },
-  async acceptCall() {
-    return notImplemented('callService.acceptCall');
-  },
-  async declineCall() {
-    return notImplemented('callService.declineCall');
-  },
-  async endCall() {
-    return notImplemented('callService.endCall');
-  },
-  onIncomingCall() {
-    return notImplemented('callService.onIncomingCall');
-  },
-  async toggleMic() {
-    return notImplemented('callService.toggleMic');
-  },
-  async toggleCamera() {
-    return notImplemented('callService.toggleCamera');
-  },
-  async switchCamera() {
-    return notImplemented('callService.switchCamera');
-  },
-  async startScreenShare() {
-    return notImplemented('callService.startScreenShare');
-  },
-};
+export const callService: CallService = mockCallAdapter;
