@@ -9,7 +9,7 @@ export type Registration = EmailCredentials & {
 };
 
 export type MockAuthChallenge =
-  { purpose: 'sign-in'; user: User } | { purpose: 'reset'; email: string };
+  { purpose: 'sign-in'; user: User } | { purpose: 'reset'; contact: string; expiresAt: number };
 
 export type AuthChallenge =
   MockAuthChallenge | { purpose: 'verify-email'; email: string; sentAt?: number };
@@ -43,7 +43,7 @@ export interface AuthService {
   login(credentials: Credentials): Promise<AuthChallenge | Session>;
   register(input: Registration | Extract<Credentials, { phone: string }>): Promise<AuthChallenge>;
   loginWithGoogle(): Promise<AuthChallenge>;
-  sendResetCode(email: string): Promise<AuthChallenge>;
+  sendResetCode(contact: string): Promise<AuthChallenge>;
   verifyOtp(challenge: AuthChallenge, code: string): Promise<VerifyOtpResult>;
   resendVerification(challenge: AuthChallenge): Promise<void>;
   resetPassword(resetToken: string, password: string): Promise<void>;

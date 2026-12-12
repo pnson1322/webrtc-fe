@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Redirect, router } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -47,19 +47,17 @@ export function OtpScreen() {
   }, [deadline]);
 
   if (!challenge) return status === 'signed-out' ? <Redirect href="/login" /> : null;
+  if (challenge.purpose === 'reset') return <Redirect href="/reset-password" />;
 
   const contact =
     challenge.purpose === 'sign-in'
       ? (challenge.user.phone ?? challenge.user.email)
       : challenge.email;
-  const back = challenge.purpose === 'reset' ? '/forgot-password' : '/login';
   const working = verify.busy || resend.busy;
 
   function verifyCode() {
     if (code.length !== 6 || working) return;
-    void verify.run(async () => {
-      if ((await verifyOtp(code)) === 'reset') router.replace('/reset-password');
-    });
+    void verify.run(() => verifyOtp(code));
   }
 
   function resendCode() {
@@ -76,7 +74,7 @@ export function OtpScreen() {
 
   return (
     <AuthPage bottom={30}>
-      <AuthBackButton href={back} disabled={working} />
+      <AuthBackButton href="/login" disabled={working} />
       <View style={styles.halo} aria-hidden>
         <View style={styles.iconCircle}>
           <Image source={shield} style={styles.shield} />

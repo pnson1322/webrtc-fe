@@ -1,4 +1,4 @@
-import { Redirect, router } from 'expo-router';
+import { router } from 'expo-router';
 import { useState, type PropsWithChildren } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
@@ -58,47 +58,6 @@ export function ForgotPasswordScreen() {
           void run(async () => {
             await sendResetCode(email.trim());
             router.push('/otp');
-          })
-        }
-      />
-    </AuthScreen>
-  );
-}
-
-export function ResetPasswordScreen() {
-  const { canResetPassword, isApiMode, resetPassword } = useAuth();
-  const { busy, error, run } = useAuthAction();
-  const [password, setPassword] = useState('');
-
-  if (isApiMode) {
-    return (
-      <AuthScreen title="Đặt lại mật khẩu" backTo="/forgot-password">
-        <Copy>Máy chủ chưa hỗ trợ xác minh mã khôi phục và đặt mật khẩu mới.</Copy>
-      </AuthScreen>
-    );
-  }
-
-  if (!canResetPassword) return <Redirect href="/forgot-password" />;
-
-  return (
-    <AuthScreen title="Đặt lại mật khẩu" backTo="/forgot-password">
-      <TextField
-        label="Mật khẩu mới"
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-        autoComplete="new-password"
-        helperText="Ít nhất 8 ký tự"
-        error={error}
-        editable={!busy}
-      />
-      <Button
-        label="Đặt lại mật khẩu"
-        loading={busy}
-        onPress={() =>
-          void run(async () => {
-            await resetPassword(password);
-            router.dismissTo('/login');
           })
         }
       />

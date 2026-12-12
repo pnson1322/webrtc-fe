@@ -40,7 +40,7 @@ export const mockAuthService: AuthService = {
       'email' in input ? { email: input.email, password: input.password } : input,
     ),
   loginWithGoogle: () => post<MockAuthChallenge>('google'),
-  sendResetCode: (email) => post<MockAuthChallenge>('reset-code', { email }),
+  sendResetCode: (contact) => post<MockAuthChallenge>('reset-code', { contact }),
   async verifyOtp(challenge, code) {
     const result = await post<VerifyOtpResult>('verify-otp', { challenge, code });
     if (result.purpose === 'sign-in' && 'token' in result.session)

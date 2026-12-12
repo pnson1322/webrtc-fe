@@ -7,8 +7,8 @@ import {
   type Credentials,
   type Registration,
   type Session,
-  type VerifyOtpResult,
 } from '@/services/auth-contract';
+import { mockAuthService } from '@/services/mock-auth-service';
 import type { User } from '@/types';
 
 type AuthStatus = 'loading' | 'signed-out' | 'profile-setup' | 'permissions' | 'ready';
@@ -18,14 +18,13 @@ interface AuthContextValue {
   status: AuthStatus;
   isApiMode: boolean;
   challenge: AuthChallenge | null;
-  canResetPassword: boolean;
   login(credentials: Credentials): Promise<'otp' | 'signed-in'>;
   register(input: Registration | Extract<Credentials, { phone: string }>): Promise<void>;
   loginWithGoogle(): Promise<void>;
-  sendResetCode(email: string): Promise<void>;
-  verifyOtp(code: string): Promise<VerifyOtpResult['purpose']>;
+  sendResetCode(contact: string): Promise<void>;
+  verifyOtp(code: string): Promise<void>;
   resendVerification(): Promise<void>;
-  resetPassword(password: string): Promise<void>;
+  resetPassword(code: string, password: string): Promise<void>;
   completeProfile(displayName: string): Promise<void>;
   completePermissions(): Promise<void>;
   logout(): Promise<void>;
@@ -38,7 +37,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [challenge, setChallenge] = useState<AuthChallenge | null>(null);
-  const [resetToken, setResetToken] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -67,7 +65,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   async function beginChallenge(request: Promise<AuthChallenge>) {
     const nextChallenge = await request;
-    setResetToken(null);
     setChallenge(nextChallenge);
   }
 
@@ -85,10 +82,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
     status: getStatus(),
     isApiMode: isApiAuthEnabled,
     challenge,
-    canResetPassword: resetToken !== null,
     async login(credentials) {
       const result = await authService.login(credentials);
-      setResetToken(null);
       if ('purpose' in result) {
         setChallenge(result);
         return 'otp';
@@ -99,26 +94,24 @@ export function AuthProvider({ children }: PropsWithChildren) {
     },
     register: (input) => beginChallenge(authService.register(input)),
     loginWithGoogle: () => beginChallenge(authService.loginWithGoogle()),
-    sendResetCode: (email) => beginChallenge(authService.sendResetCode(email)),
+    sendResetCode: (contact) => beginChallenge(mockAuthService.sendResetCode(contact)),
     async verifyOtp(code) {
-      if (!challenge) throw new Error('Hãy yêu cầu mã OTP trước.');
+      if (!challenge || challenge.purpose === 'reset') throw new Error('Hãy yêu cầu mã OTP trước.');
       const result = await authService.verifyOtp(challenge, code);
       if (result.purpose === 'sign-in') {
         setSession(result.session);
         setChallenge(null);
-      } else {
-        setResetToken(result.resetToken);
       }
-      return result.purpose;
     },
     async resendVerification() {
       if (!challenge) throw new Error('Hãy nhập email cần xác minh.');
       await authService.resendVerification(challenge);
     },
-    async resetPassword(password) {
-      if (!resetToken) throw new Error('Hãy xác thực mã OTP trước.');
-      await authService.resetPassword(resetToken, password);
-      setResetToken(null);
+    async resetPassword(code, password) {
+      if (challenge?.purpose !== 'reset') throw new Error('Hãy yêu cầu mã khôi phục trước.');
+      const result = await mockAuthService.verifyOtp(challenge, code);
+      if (result.purpose !== 'reset') throw new Error('Mã khôi phục không hợp lệ.');
+      await mockAuthService.resetPassword(result.resetToken, password);
       setChallenge(null);
     },
     async completeProfile(displayName) {
@@ -133,7 +126,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
       await authService.logout();
       setSession(null);
       setChallenge(null);
-      setResetToken(null);
     },
     getSession: authService.getSession,
   };
