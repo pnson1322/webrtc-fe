@@ -12,16 +12,19 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, ScreenContainer, SegmentedControl, TextField } from '@/components/ui';
-import { colors, fontFamily, spacing, touchTarget, typography } from '@/theme';
+import { Button, ScreenContainer } from '@/components/ui';
+import { colors, spacing, touchTarget, typography } from '@/theme';
 
+import {
+  AuthError,
+  AuthFootnote,
+  AuthTextField,
+  ContactField,
+  ContactMethodControl,
+  type ContactMethod,
+} from './auth-form';
 import { useAuth } from './auth-provider';
 import { useAuthAction } from './use-auth-action';
-
-const methods = [
-  { label: 'Email', value: 'email' },
-  { label: 'Số điện thoại', value: 'phone' },
-] as const;
 
 const waves = require('@/assets/login/waves.svg');
 const innerRing = require('@/assets/login/inner-ring.svg');
@@ -31,7 +34,7 @@ export function LoginScreen() {
   const insets = useSafeAreaInsets();
   const { isApiMode, login, loginWithGoogle } = useAuth();
   const { busy, error, run } = useAuthAction();
-  const [method, setMethod] = useState<'email' | 'phone'>('email');
+  const [method, setMethod] = useState<ContactMethod>('email');
   const [contacts, setContacts] = useState({ email: '', phone: '' });
   const [password, setPassword] = useState('');
   const [submitted, setSubmitted] = useState(false);
@@ -89,9 +92,8 @@ export function LoginScreen() {
           </Text>
           <Text style={styles.subtitle}>Đăng nhập để nhắn tin và gọi video với bạn bè.</Text>
         </View>
-        <SegmentedControl
+        <ContactMethodControl
           label="Phương thức đăng nhập"
-          options={methods}
           value={method}
           disabled={busy}
           onChange={(value) => {
@@ -100,14 +102,9 @@ export function LoginScreen() {
           }}
         />
         <View style={styles.form}>
-          <TextField
+          <ContactField
             key={method}
-            label={email ? 'Email' : 'Số điện thoại'}
-            placeholder={email ? 'ban@email.com' : '090 123 4567'}
-            inputMode={email ? 'email' : 'tel'}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete={email ? 'email' : 'tel'}
+            method={method}
             returnKeyType="next"
             submitBehavior="submit"
             onSubmitEditing={() => passwordInput.current?.focus()}
@@ -125,10 +122,10 @@ export function LoginScreen() {
                 : undefined
             }
           />
-          <TextField
+          <AuthTextField
             ref={passwordInput}
             label="Mật khẩu"
-            placeholder="Tối thiểu 8 ký tự"
+            placeholder={isApiMode ? 'Nhập mật khẩu' : 'Tối thiểu 8 ký tự'}
             autoComplete="current-password"
             secureTextEntry
             returnKeyType="go"
@@ -143,11 +140,7 @@ export function LoginScreen() {
               <Text style={styles.linkText}>Quên mật khẩu?</Text>
             </Pressable>
           </Link>
-          {error && (
-            <Text accessibilityLiveRegion="polite" style={styles.error}>
-              {error}
-            </Text>
-          )}
+          <AuthError message={error} />
         </View>
         <View style={styles.actions}>
           <Button
@@ -177,12 +170,12 @@ export function LoginScreen() {
           />
         </View>
         <View style={styles.footer}>
-          <Text style={styles.footerText}>Chưa có tài khoản?</Text>
-          <Link href="/register" asChild>
-            <Pressable accessibilityRole="link" disabled={busy} style={styles.link}>
-              <Text style={[styles.linkText, styles.register]}>Đăng ký ngay</Text>
-            </Pressable>
-          </Link>
+          <AuthFootnote
+            text="Chưa có tài khoản?"
+            action="Đăng ký ngay"
+            href="/register"
+            disabled={busy}
+          />
         </View>
       </ScreenContainer>
     </KeyboardAvoidingView>
@@ -217,7 +210,6 @@ const styles = StyleSheet.create({
   accent: { color: colors.lime },
   form: { gap: spacing.lg },
   actions: { gap: spacing.md },
-  link: { minHeight: touchTarget, justifyContent: 'center' },
   linkText: { ...typography.link, color: colors.lime },
   forgot: {
     minHeight: touchTarget,
@@ -225,18 +217,8 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
     marginVertical: -spacing.md,
   },
-  error: { ...typography.caption, color: colors.coralSoft },
   separator: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   line: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
   separatorLabel: { ...typography.caption, color: colors.textMuted },
-  footer: {
-    marginTop: 'auto',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexWrap: 'wrap',
-    columnGap: spacing.xs,
-  },
-  footerText: { ...typography.bodySmall, color: colors.textMuted },
-  register: { fontFamily: fontFamily.bold },
+  footer: { marginTop: 'auto' },
 });
