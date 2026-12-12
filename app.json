@@ -39,7 +39,14 @@
           "photosPermission": "Cho phép WebRTC chọn ảnh đại diện.",
           "cameraPermission": "Cho phép WebRTC dùng camera để chụp ảnh đại diện và gọi video."
         }
-      ]
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Cho phép WebRTC dùng micrô để gọi thoại và gửi ghi âm."
+        }
+      ],
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -26,25 +26,6 @@ function Copy({ children }: PropsWithChildren) {
   return <Text style={styles.copy}>{children}</Text>;
 }
 
-export function PermissionsScreen() {
-  const { completePermissions } = useAuth();
-  const { busy, error, run } = useAuthAction();
-
-  return (
-    <AuthScreen title="Yêu cầu cấp quyền">
-      <Copy>Mô phỏng quyền camera và micrô cho cuộc gọi.</Copy>
-      {error && <Copy>{error}</Copy>}
-      <Button label="Cấp quyền" loading={busy} onPress={() => void run(completePermissions)} />
-      <Button
-        label="Từ chối"
-        variant="ghost"
-        disabled={busy}
-        onPress={() => router.push('/permission-denied')}
-      />
-    </AuthScreen>
-  );
-}
-
 export function PermissionDeniedScreen() {
   const { completePermissions } = useAuth();
   const { busy, error, run } = useAuthAction();
