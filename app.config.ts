@@ -7,7 +7,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
     slug: config.slug ?? 'webrtc-fe',
     extra: {
       ...config.extra,
-      apiUrl: process.env.API_URL?.trim() ?? '',
+      apiUrl: process.env.EXPO_PUBLIC_API_URL?.trim() || process.env.API_URL?.trim() || '',
       signalingUrl: process.env.SIGNALING_URL?.trim() ?? '',
       turnUrl: process.env.TURN_URL?.trim() ?? '',
     },

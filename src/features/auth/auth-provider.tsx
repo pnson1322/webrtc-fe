@@ -1,7 +1,14 @@
 import { createContext, useContext, useEffect, useState, type PropsWithChildren } from 'react';
 
-import { authService, saveSession } from '@/services/auth';
-import type { AuthChallenge, Credentials, Session } from '@/services/auth-contract';
+import { authService, isApiAuthEnabled } from '@/services/auth';
+import {
+  SessionExpiredError,
+  type AuthChallenge,
+  type Credentials,
+  type Registration,
+  type Session,
+  type VerifyOtpResult,
+} from '@/services/auth-contract';
 import type { User } from '@/types';
 
 type AuthStatus = 'loading' | 'signed-out' | 'profile-setup' | 'permissions' | 'ready';
@@ -9,13 +16,15 @@ type AuthStatus = 'loading' | 'signed-out' | 'profile-setup' | 'permissions' | '
 interface AuthContextValue {
   user: User | null;
   status: AuthStatus;
+  isApiMode: boolean;
   challenge: AuthChallenge | null;
   canResetPassword: boolean;
-  login(credentials: Credentials): Promise<void>;
-  register(credentials: Credentials): Promise<void>;
+  login(credentials: Credentials): Promise<'otp' | 'signed-in'>;
+  register(input: Registration): Promise<void>;
   loginWithGoogle(): Promise<void>;
   sendResetCode(email: string): Promise<void>;
-  verifyOtp(code: string): Promise<AuthChallenge['purpose']>;
+  verifyOtp(code: string): Promise<VerifyOtpResult['purpose']>;
+  resendVerification(): Promise<void>;
   resetPassword(password: string): Promise<void>;
   completeProfile(displayName: string): Promise<void>;
   completePermissions(): Promise<void>;
@@ -35,10 +44,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
     let active = true;
     async function restoreSession() {
       try {
-        const restored = await authService.getSession();
+        const restored = await authService.restoreSession();
         if (active) setSession(restored);
       } catch (error) {
-        console.warn('Không thể khôi phục phiên đăng nhập mock.', error);
+        console.warn('Không thể khôi phục phiên đăng nhập.', error);
       } finally {
         if (active) setLoading(false);
       }
@@ -62,13 +71,33 @@ export function AuthProvider({ children }: PropsWithChildren) {
     setChallenge(nextChallenge);
   }
 
+  async function updateSession(request: Promise<Session>) {
+    try {
+      setSession(await request);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) setSession(null);
+      else throw error;
+    }
+  }
+
   const value: AuthContextValue = {
     user: session?.user ?? null,
     status: getStatus(),
+    isApiMode: isApiAuthEnabled,
     challenge,
     canResetPassword: resetToken !== null,
-    login: (credentials) => beginChallenge(authService.login(credentials)),
-    register: (credentials) => beginChallenge(authService.register(credentials)),
+    async login(credentials) {
+      const result = await authService.login(credentials);
+      setResetToken(null);
+      if ('purpose' in result) {
+        setChallenge(result);
+        return 'otp';
+      }
+      setChallenge(null);
+      setSession(result);
+      return 'signed-in';
+    },
+    register: (input) => beginChallenge(authService.register(input)),
     loginWithGoogle: () => beginChallenge(authService.loginWithGoogle()),
     sendResetCode: (email) => beginChallenge(authService.sendResetCode(email)),
     async verifyOtp(code) {
@@ -82,6 +111,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
       }
       return result.purpose;
     },
+    async resendVerification() {
+      if (!challenge) throw new Error('Hãy nhập email cần xác minh.');
+      await authService.resendVerification(challenge);
+    },
     async resetPassword(password) {
       if (!resetToken) throw new Error('Hãy xác thực mã OTP trước.');
       await authService.resetPassword(resetToken, password);
@@ -89,14 +122,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setChallenge(null);
     },
     async completeProfile(displayName) {
-      if (!session) throw new Error('Phiên đăng nhập đã hết.');
-      setSession(
-        await saveSession({ ...session, user: { ...session.user, displayName }, hasProfile: true }),
-      );
+      if (!session) throw new SessionExpiredError();
+      await updateSession(authService.completeProfile(session, displayName));
     },
     async completePermissions() {
       if (!session?.hasProfile) throw new Error('Hãy thiết lập hồ sơ trước.');
-      setSession(await saveSession({ ...session, hasCompletedPermissions: true }));
+      await updateSession(authService.completePermissions(session));
     },
     async logout() {
       await authService.logout();

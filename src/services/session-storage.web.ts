@@ -1,6 +1,5 @@
 const key = 'webrtc.mock-session';
 
-// Only the fake session is stored in the browser. Native uses SecureStore.
 export const sessionStorage = {
   async read() {
     return window.localStorage.getItem(key);
@@ -10,5 +9,20 @@ export const sessionStorage = {
   },
   async clear() {
     window.localStorage.removeItem(key);
+  },
+};
+
+let apiSession: string | null = null;
+
+// The current API returns tokens in JSON and has no HttpOnly cookie session.
+export const apiSessionStorage = {
+  async read() {
+    return apiSession;
+  },
+  async write(value: string) {
+    apiSession = value;
+  },
+  async clear() {
+    apiSession = null;
   },
 };

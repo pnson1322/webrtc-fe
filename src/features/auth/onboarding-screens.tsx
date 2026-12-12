@@ -7,7 +7,7 @@ import { Button, TextField } from '@/components/ui';
 import { colors, typography } from '@/theme';
 
 import { useAuth } from './auth-provider';
-import { useMockAction } from './use-mock-action';
+import { useAuthAction } from './use-auth-action';
 
 type AuthScreenProps = Pick<
   Parameters<typeof PlaceholderScreen>[0],
@@ -27,10 +27,13 @@ function Copy({ children }: PropsWithChildren) {
 }
 
 export function RegisterScreen() {
-  const { register } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { isApiMode, register } = useAuth();
+  const { busy, error, run } = useAuthAction();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
+  const [phone, setPhone] = useState('');
 
   return (
     <AuthScreen title="Đăng ký" backTo="/login">
@@ -41,6 +44,7 @@ export function RegisterScreen() {
         inputMode="email"
         autoComplete="email"
         autoCapitalize="none"
+        maxLength={255}
         editable={!busy}
       />
       <TextField
@@ -49,16 +53,58 @@ export function RegisterScreen() {
         onChangeText={setPassword}
         secureTextEntry
         autoComplete="new-password"
+        maxLength={128}
         helperText="Ít nhất 8 ký tự"
-        error={error}
         editable={!busy}
       />
+      {isApiMode && (
+        <>
+          <TextField
+            label="Tên hiển thị"
+            value={displayName}
+            onChangeText={setDisplayName}
+            autoComplete="name"
+            maxLength={50}
+            editable={!busy}
+          />
+          <TextField
+            label="Tên người dùng"
+            value={username}
+            onChangeText={setUsername}
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={30}
+            helperText="3–30 ký tự, bắt đầu bằng chữ cái. Có thể dùng số, dấu gạch dưới và dấu chấm."
+            editable={!busy}
+          />
+          <TextField
+            label="Số điện thoại (không bắt buộc)"
+            value={phone}
+            onChangeText={setPhone}
+            inputMode="tel"
+            autoComplete="tel"
+            editable={!busy}
+          />
+        </>
+      )}
+      {error && <Copy>{error}</Copy>}
       <Button
         label="Tạo tài khoản"
         loading={busy}
+        disabled={
+          isApiMode &&
+          (!email.trim() || password.length < 8 || !displayName.trim() || !username.trim())
+        }
         onPress={() =>
           void run(async () => {
-            await register({ email: email.trim(), password });
+            await register({
+              email: email.trim(),
+              password,
+              displayName: displayName.trim(),
+              username: username.trim().toLowerCase(),
+              phone: phone.trim() || undefined,
+            });
             router.push('/otp');
           })
         }
@@ -68,9 +114,11 @@ export function RegisterScreen() {
 }
 
 export function OtpScreen() {
-  const { challenge, status, verifyOtp } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { challenge, status, verifyOtp, resendVerification } = useAuth();
+  const { busy, error, run } = useAuthAction();
+  const resend = useAuthAction();
   const [code, setCode] = useState('');
+  const [codeResent, setCodeResent] = useState(false);
 
   if (!challenge) {
     return status === 'signed-out' ? <Redirect href="/login" /> : null;
@@ -81,35 +129,66 @@ export function OtpScreen() {
       title="Xác thực OTP"
       backTo={challenge.purpose === 'reset' ? '/forgot-password' : '/login'}
     >
-      <Copy>Mã OTP dùng thử là 123456.</Copy>
+      {challenge.purpose === 'verify-email' ? (
+        <Copy>Nhập mã xác minh gồm 6 chữ số gửi đến {challenge.email}.</Copy>
+      ) : (
+        <Copy>Mã OTP dùng thử là 123456.</Copy>
+      )}
       <TextField
         label="Mã OTP"
         value={code}
-        onChangeText={setCode}
+        onChangeText={(value) => setCode(value.replace(/\D/g, ''))}
         inputMode="numeric"
         autoComplete="one-time-code"
         maxLength={6}
         error={error}
-        editable={!busy}
+        editable={!busy && !resend.busy}
       />
       <Button
         label="Xác thực"
         loading={busy}
-        disabled={code.length !== 6}
+        disabled={code.length !== 6 || resend.busy}
         onPress={() =>
           void run(async () => {
             if ((await verifyOtp(code)) === 'reset') router.replace('/reset-password');
           })
         }
       />
+      {challenge.purpose === 'verify-email' && (
+        <>
+          <Button
+            label="Gửi lại mã"
+            variant="secondary"
+            disabled={busy}
+            loading={resend.busy}
+            onPress={() =>
+              void resend.run(async () => {
+                setCodeResent(false);
+                await resendVerification();
+                setCodeResent(true);
+              })
+            }
+          />
+          {resend.error && <Copy>{resend.error}</Copy>}
+          {codeResent && <Copy>Đã gửi lại mã xác minh.</Copy>}
+        </>
+      )}
     </AuthScreen>
   );
 }
 
 export function ForgotPasswordScreen() {
-  const { sendResetCode } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { isApiMode, sendResetCode } = useAuth();
+  const { busy, error, run } = useAuthAction();
   const [email, setEmail] = useState('');
+
+  if (isApiMode) {
+    return (
+      <AuthScreen title="Quên mật khẩu" backTo="/login">
+        <Copy>Máy chủ chưa hỗ trợ gửi mã đặt lại mật khẩu.</Copy>
+      </AuthScreen>
+    );
+  }
 
   return (
     <AuthScreen title="Quên mật khẩu" backTo="/login">
@@ -138,9 +217,17 @@ export function ForgotPasswordScreen() {
 }
 
 export function ResetPasswordScreen() {
-  const { canResetPassword, resetPassword } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { canResetPassword, isApiMode, resetPassword } = useAuth();
+  const { busy, error, run } = useAuthAction();
   const [password, setPassword] = useState('');
+
+  if (isApiMode) {
+    return (
+      <AuthScreen title="Đặt lại mật khẩu" backTo="/forgot-password">
+        <Copy>Máy chủ chưa hỗ trợ xác minh mã khôi phục và đặt mật khẩu mới.</Copy>
+      </AuthScreen>
+    );
+  }
 
   if (!canResetPassword) return <Redirect href="/forgot-password" />;
 
@@ -172,7 +259,7 @@ export function ResetPasswordScreen() {
 
 export function ProfileSetupScreen() {
   const { user, completeProfile } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { busy, error, run } = useAuthAction();
   const [name, setName] = useState(user?.displayName ?? '');
 
   return (
@@ -182,6 +269,7 @@ export function ProfileSetupScreen() {
         value={name}
         onChangeText={setName}
         autoComplete="name"
+        maxLength={50}
         error={error}
         editable={!busy}
       />
@@ -197,7 +285,7 @@ export function ProfileSetupScreen() {
 
 export function PermissionsScreen() {
   const { completePermissions } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { busy, error, run } = useAuthAction();
 
   return (
     <AuthScreen title="Yêu cầu cấp quyền">
@@ -216,7 +304,7 @@ export function PermissionsScreen() {
 
 export function PermissionDeniedScreen() {
   const { completePermissions } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { busy, error, run } = useAuthAction();
 
   return (
     <AuthScreen title="Quyền bị từ chối">

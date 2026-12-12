@@ -9,7 +9,7 @@ npm ci
 npx expo start
 ```
 
-Nhấn `w` để mở bản web hoặc quét mã QR bằng Expo Go tương thích SDK 58. Để đặt các URL tích hợp, sao chép `.env.example` sang `.env` rồi khởi động lại Expo. `app.config.ts` chuyển `API_URL`, `SIGNALING_URL` và `TURN_URL` vào `extra`; `src/config/env.ts` đọc các giá trị đó. Các URL xuất hiện trong cấu hình client nên chỉ dùng cho endpoint công khai.
+Nhấn `w` để mở bản web hoặc quét mã QR bằng Expo Go tương thích SDK 58.
 
 ```sh
 npx expo lint
@@ -18,6 +18,16 @@ npm run format
 ```
 
 Expo tạo kiểu route trong `.expo/types/` khi khởi động. Chạy lại Expo sau khi thêm route nếu TypeScript còn dùng danh sách cũ.
+
+## Kết nối backend
+
+Sao chép `.env.example` sang `.env`, đặt `EXPO_PUBLIC_API_URL` bằng địa chỉ gốc của backend và khởi động lại Expo. Ví dụ, với endpoint `https://api.example.com/api/auth/sign-in`, hãy đặt `EXPO_PUBLIC_API_URL=https://api.example.com`. Các đường dẫn trong code đã có tiền tố `/api`. Khi chạy web, backend cần cho phép origin của Expo qua CORS. Khi chạy trên thiết bị, dùng địa chỉ mà thiết bị có thể truy cập.
+
+Expo đưa `EXPO_PUBLIC_API_URL` vào bundle web và native. `app.config.ts` cũng ghi URL vào `extra` và nhận `API_URL` cũ làm giá trị dự phòng. `SIGNALING_URL` và `TURN_URL` vẫn được đọc qua `extra`. Giữ bí mật và token phía máy chủ ngoài các biến cấu hình được đóng gói vào ứng dụng. Khi URL API trống, app chạy chế độ mock.
+
+Chế độ API dùng đăng nhập email, đăng ký, xác minh và gửi lại mã email, lấy và cập nhật hồ sơ, refresh và đăng xuất. `auth-api.ts` khai báo hợp đồng từng endpoint. `api-auth-service.ts` quản lý phiên, lưu token mới sau khi refresh và thử lại một lần với request hồ sơ bị 401. Native giữ phiên API bằng SecureStore. Web chỉ giữ token API trong bộ nhớ nên cần đăng nhập lại sau khi tải lại trang.
+
+Xem [bảng đối chiếu API theo từng màn Module 1](docs/module-1-api.md) để biết các nhánh prototype còn chờ backend.
 
 ## Thử luồng mock
 
@@ -67,7 +77,7 @@ src/
   features/
     auth/
       auth-layout.tsx, auth-provider.tsx, login-screen.tsx
-      onboarding-screens.tsx, use-mock-action.ts
+      onboarding-screens.tsx, use-auth-action.ts
     call/call-layout.tsx, call/screens.tsx
     call-history/calls-screen.tsx
     chat/screens.tsx
@@ -77,8 +87,9 @@ src/
     settings/screens.tsx, settings/settings-store.ts
   mocks/index.ts, mocks/auth-adapter.ts
   services/
-    api-client.ts, auth-contract.ts, auth.ts, session-storage.ts
-    session-storage.web.ts, chat.ts, contact.ts, call.ts, not-implemented.ts
+    api-client.ts, auth-contract.ts, auth.ts, auth-api.ts
+    api-auth-service.ts, mock-auth-service.ts, session-storage.ts, session-storage.web.ts
+    chat.ts, contact.ts, call.ts, not-implemented.ts
   theme/index.ts
   types/index.ts
 ```

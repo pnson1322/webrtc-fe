@@ -6,7 +6,7 @@ function readExtra(key: string): string {
 }
 
 export const env = {
-  apiUrl: readExtra('apiUrl'),
+  apiUrl: process.env.EXPO_PUBLIC_API_URL?.trim() || readExtra('apiUrl'),
   signalingUrl: readExtra('signalingUrl'),
   turnUrl: readExtra('turnUrl'),
 };

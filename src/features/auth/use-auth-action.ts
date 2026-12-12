@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 
-export function useMockAction() {
+export function useAuthAction() {
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();

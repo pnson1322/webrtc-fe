@@ -16,7 +16,7 @@ import { Button, ScreenContainer, SegmentedControl, TextField } from '@/componen
 import { colors, fontFamily, spacing, touchTarget, typography } from '@/theme';
 
 import { useAuth } from './auth-provider';
-import { useMockAction } from './use-mock-action';
+import { useAuthAction } from './use-auth-action';
 
 const methods = [
   { label: 'Email', value: 'email' },
@@ -29,8 +29,8 @@ const outerRing = require('@/assets/login/outer-ring.svg');
 
 export function LoginScreen() {
   const insets = useSafeAreaInsets();
-  const { login, loginWithGoogle } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { isApiMode, login, loginWithGoogle } = useAuth();
+  const { busy, error, run } = useAuthAction();
   const [method, setMethod] = useState<'email' | 'phone'>('email');
   const [contacts, setContacts] = useState({ email: '', phone: '' });
   const [password, setPassword] = useState('');
@@ -39,14 +39,20 @@ export function LoginScreen() {
   const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
   const contact = contacts[method].trim();
   const email = method === 'email';
+  const passwordIssue = isApiMode
+    ? password.length === 0 && 'Nhập mật khẩu của bạn.'
+    : password.length < 8 && 'Mật khẩu cần ít nhất 8 ký tự.';
 
   function handleLogin() {
     setSubmission('credentials');
     setSubmitted(true);
-    if (!contact || password.length < 8) return;
+    if (!contact || passwordIssue || (isApiMode && !email)) return;
     void run(async () => {
-      await login(email ? { email: contact, password } : { phone: contact, password });
-      router.push('/otp');
+      if (
+        (await login(email ? { email: contact, password } : { phone: contact, password })) === 'otp'
+      ) {
+        router.push('/otp');
+      }
     });
   }
 
@@ -108,6 +114,9 @@ export function LoginScreen() {
             editable={!busy}
             value={contacts[method]}
             onChangeText={(value) => setContacts((previous) => ({ ...previous, [method]: value }))}
+            helperText={
+              isApiMode && !email ? 'Máy chủ hiện hỗ trợ đăng nhập bằng email.' : undefined
+            }
             error={
               submitted && !contact
                 ? email
@@ -127,7 +136,7 @@ export function LoginScreen() {
             editable={!busy}
             value={password}
             onChangeText={setPassword}
-            error={submitted && password.length < 8 ? 'Mật khẩu cần ít nhất 8 ký tự.' : undefined}
+            error={submitted && passwordIssue ? passwordIssue : undefined}
           />
           <Link href="/forgot-password" asChild>
             <Pressable accessibilityRole="link" disabled={busy} style={styles.forgot}>
@@ -145,7 +154,7 @@ export function LoginScreen() {
             label="Đăng nhập"
             onPress={handleLogin}
             loading={busy && submission === 'credentials'}
-            disabled={busy}
+            disabled={busy || (isApiMode && !email)}
           />
           <View style={styles.separator}>
             <View style={styles.line} />
