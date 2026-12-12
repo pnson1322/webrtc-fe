@@ -123,6 +123,7 @@ export const apiAuthService: AuthService = {
       return createSession(tokens, true);
     }),
   async register(input) {
+    if (!('email' in input)) throw new Error('Máy chủ hiện hỗ trợ đăng ký bằng email.');
     await authApi.register(input);
     return { purpose: 'verify-email', email: input.email };
   },

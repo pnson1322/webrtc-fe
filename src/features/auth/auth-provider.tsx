@@ -20,7 +20,7 @@ interface AuthContextValue {
   challenge: AuthChallenge | null;
   canResetPassword: boolean;
   login(credentials: Credentials): Promise<'otp' | 'signed-in'>;
-  register(input: Registration): Promise<void>;
+  register(input: Registration | Extract<Credentials, { phone: string }>): Promise<void>;
   loginWithGoogle(): Promise<void>;
   sendResetCode(email: string): Promise<void>;
   verifyOtp(code: string): Promise<VerifyOtpResult['purpose']>;

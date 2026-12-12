@@ -1,1 +1,1 @@
-export { RegisterScreen as default } from '@/features/auth/onboarding-screens';
+export { RegisterScreen as default } from '@/features/auth/register-screen';

@@ -34,7 +34,11 @@ async function getSession(): Promise<MockSession | null> {
 
 export const mockAuthService: AuthService = {
   login: (credentials) => post<MockAuthChallenge>('login', credentials),
-  register: ({ email, password }) => post<MockAuthChallenge>('register', { email, password }),
+  register: (input) =>
+    post<MockAuthChallenge>(
+      'register',
+      'email' in input ? { email: input.email, password: input.password } : input,
+    ),
   loginWithGoogle: () => post<MockAuthChallenge>('google'),
   sendResetCode: (email) => post<MockAuthChallenge>('reset-code', { email }),
   async verifyOtp(challenge, code) {

@@ -40,7 +40,7 @@ export class SessionExpiredError extends Error {
 
 export interface AuthService {
   login(credentials: Credentials): Promise<AuthChallenge | Session>;
-  register(input: Registration): Promise<AuthChallenge>;
+  register(input: Registration | Extract<Credentials, { phone: string }>): Promise<AuthChallenge>;
   loginWithGoogle(): Promise<AuthChallenge>;
   sendResetCode(email: string): Promise<AuthChallenge>;
   verifyOtp(challenge: AuthChallenge, code: string): Promise<VerifyOtpResult>;
