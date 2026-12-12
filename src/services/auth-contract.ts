@@ -11,7 +11,8 @@ export type Registration = EmailCredentials & {
 export type MockAuthChallenge =
   { purpose: 'sign-in'; user: User } | { purpose: 'reset'; email: string };
 
-export type AuthChallenge = MockAuthChallenge | { purpose: 'verify-email'; email: string };
+export type AuthChallenge =
+  MockAuthChallenge | { purpose: 'verify-email'; email: string; sentAt?: number };
 
 interface SessionState {
   user: User;

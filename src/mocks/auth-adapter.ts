@@ -2,7 +2,7 @@ import { currentUser } from '@/mocks';
 import type { Credentials, MockAuthChallenge, VerifyOtpResult } from '@/services/auth-contract';
 import type { ApiAdapter } from '@/services/api-client';
 
-const otp = '123456';
+export const DEMO_OTP = '123456';
 const resetToken = 'mock-password-reset';
 
 function json(data: unknown, status = 200) {
@@ -39,7 +39,7 @@ export const authMockAdapter: ApiAdapter = async (path, { body }) => {
       return json({ purpose: 'reset', email: payload.email } satisfies MockAuthChallenge);
     case '/auth/verify-otp': {
       const { challenge, code } = payload as { challenge: MockAuthChallenge; code: string };
-      if (code !== otp) return json({ message: 'Mã OTP không đúng.' }, 400);
+      if (code !== DEMO_OTP) return json({ message: 'Mã OTP không đúng.' }, 400);
       if (challenge.purpose === 'reset') {
         return json({ purpose: 'reset', resetToken } satisfies VerifyOtpResult);
       }

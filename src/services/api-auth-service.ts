@@ -125,7 +125,7 @@ export const apiAuthService: AuthService = {
   async register(input) {
     if (!('email' in input)) throw new Error('Máy chủ hiện hỗ trợ đăng ký bằng email.');
     await authApi.register(input);
-    return { purpose: 'verify-email', email: input.email };
+    return { purpose: 'verify-email', email: input.email, sentAt: Date.now() };
   },
   async loginWithGoogle() {
     throw new Error('Máy chủ chưa hỗ trợ đăng nhập bằng Google.');
