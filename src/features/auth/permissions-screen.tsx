@@ -64,13 +64,14 @@ export function PermissionsScreen() {
     }, [isApiMode]),
   );
 
-  const showDenied = () => router.push('/permission-denied');
+  const showDenied = (permission: 'camera' | 'microphone') =>
+    router.push({ pathname: '/permission-denied', params: { permission } });
 
   function allow(permission: DevicePermission) {
     void action.run(async () => {
       const next = isApiMode ? await askDevicePermission(permission) : 'granted';
       setStatuses((current) => ({ ...current, [permission]: next }));
-      if (next === 'denied' && permission !== 'notifications') showDenied();
+      if (next === 'denied' && permission !== 'notifications') showDenied(permission);
     });
   }
 
@@ -82,7 +83,7 @@ export function PermissionsScreen() {
           current.camera === 'undetermined' ? await askDevicePermission('camera') : current.camera;
         if (camera === 'denied') {
           setStatuses({ ...current, camera });
-          showDenied();
+          showDenied('camera');
           return;
         }
         const microphone =
@@ -91,7 +92,7 @@ export function PermissionsScreen() {
             : current.microphone;
         setStatuses({ ...current, camera, microphone });
         if (microphone === 'denied') {
-          showDenied();
+          showDenied('microphone');
           return;
         }
       }
@@ -141,7 +142,9 @@ export function PermissionsScreen() {
                   }
                   disabled={action.busy}
                   onPress={() => allow(key)}
-                  onLongPress={!isApiMode && key !== 'notifications' ? showDenied : undefined}
+                  onLongPress={
+                    !isApiMode && key !== 'notifications' ? () => showDenied(key) : undefined
+                  }
                   style={styles.target}
                 >
                   <View style={styles.allow}>

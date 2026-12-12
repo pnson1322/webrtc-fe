@@ -1,1 +1,1 @@
-export { PermissionDeniedScreen as default } from '@/features/auth/onboarding-screens';
+export { PermissionDeniedScreen as default } from '@/features/auth/permission-denied-screen';
