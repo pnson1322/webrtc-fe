@@ -5,6 +5,7 @@ import {
   SessionExpiredError,
   type AuthChallenge,
   type Credentials,
+  type ProfileDraft,
   type Registration,
   type Session,
 } from '@/services/auth-contract';
@@ -25,7 +26,7 @@ interface AuthContextValue {
   verifyOtp(code: string): Promise<void>;
   resendVerification(): Promise<void>;
   resetPassword(code: string, password: string): Promise<void>;
-  completeProfile(displayName: string): Promise<void>;
+  completeProfile(profile?: ProfileDraft): Promise<void>;
   completePermissions(): Promise<void>;
   logout(): Promise<void>;
   getSession: typeof authService.getSession;
@@ -114,9 +115,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
       await mockAuthService.resetPassword(result.resetToken, password);
       setChallenge(null);
     },
-    async completeProfile(displayName) {
+    async completeProfile(profile) {
       if (!session) throw new SessionExpiredError();
-      await updateSession(authService.completeProfile(session, displayName));
+      await updateSession(authService.completeProfile(session, profile));
     },
     async completePermissions() {
       if (!session?.hasProfile) throw new Error('Hãy thiết lập hồ sơ trước.');

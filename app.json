@@ -32,7 +32,14 @@
         }
       ],
       "expo-secure-store",
-      "expo-image"
+      "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cho phép WebRTC chọn ảnh đại diện.",
+          "cameraPermission": "Cho phép WebRTC dùng camera để chụp ảnh đại diện và gọi video."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

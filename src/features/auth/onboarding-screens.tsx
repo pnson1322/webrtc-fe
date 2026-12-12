@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
-import { useState, type PropsWithChildren } from 'react';
+import { type PropsWithChildren } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
 import { PlaceholderScreen } from '@/components/placeholder-screen';
-import { Button, TextField } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { colors, typography } from '@/theme';
 
 import { useAuth } from './auth-provider';
@@ -24,32 +24,6 @@ function AuthScreen({ children, ...props }: PropsWithChildren<AuthScreenProps>) 
 
 function Copy({ children }: PropsWithChildren) {
   return <Text style={styles.copy}>{children}</Text>;
-}
-
-export function ProfileSetupScreen() {
-  const { user, completeProfile } = useAuth();
-  const { busy, error, run } = useAuthAction();
-  const [name, setName] = useState(user?.displayName ?? '');
-
-  return (
-    <AuthScreen title="Thiết lập hồ sơ">
-      <TextField
-        label="Tên hiển thị"
-        value={name}
-        onChangeText={setName}
-        autoComplete="name"
-        maxLength={50}
-        error={error}
-        editable={!busy}
-      />
-      <Button
-        label="Tiếp tục"
-        disabled={!name.trim()}
-        loading={busy}
-        onPress={() => void run(() => completeProfile(name.trim()))}
-      />
-    </AuthScreen>
-  );
 }
 
 export function PermissionsScreen() {

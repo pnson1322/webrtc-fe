@@ -51,9 +51,9 @@ export const mockAuthService: AuthService = {
     // The demo always uses 123456.
   },
   resetPassword: (resetToken, password) => post<void>('reset-password', { resetToken, password }),
-  async completeProfile(session, displayName) {
+  async completeProfile(session, profile) {
     if (!('token' in session)) throw new SessionExpiredError();
-    return saveSession({ ...session, user: { ...session.user, displayName }, hasProfile: true });
+    return saveSession({ ...session, user: { ...session.user, ...profile }, hasProfile: true });
   },
   async completePermissions(session) {
     if (!('token' in session)) throw new SessionExpiredError();

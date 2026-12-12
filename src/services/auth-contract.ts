@@ -29,6 +29,8 @@ export type MockSession = SessionState & { token: string };
 export type ApiSession = SessionState & AuthTokens;
 export type Session = MockSession | ApiSession;
 
+export type ProfileDraft = Pick<User, 'displayName' | 'username' | 'bio'>;
+
 export type VerifyOtpResult =
   { purpose: 'sign-in'; session: Session } | { purpose: 'reset'; resetToken: string };
 
@@ -47,7 +49,7 @@ export interface AuthService {
   verifyOtp(challenge: AuthChallenge, code: string): Promise<VerifyOtpResult>;
   resendVerification(challenge: AuthChallenge): Promise<void>;
   resetPassword(resetToken: string, password: string): Promise<void>;
-  completeProfile(session: Session, displayName: string): Promise<Session>;
+  completeProfile(session: Session, profile?: ProfileDraft): Promise<Session>;
   completePermissions(session: Session): Promise<Session>;
   logout(): Promise<void>;
   getSession(): Promise<Session | null>;

@@ -147,11 +147,13 @@ export const apiAuthService: AuthService = {
   async resetPassword() {
     throw new Error('Máy chủ chưa hỗ trợ đặt lại mật khẩu.');
   },
-  completeProfile: (expected, displayName) =>
+  completeProfile: (expected, profile) =>
     runSessionTask(async () => {
       const current = await requireSession(expected);
+      if (!profile) return saveSession({ ...current, hasProfile: true });
+      const { displayName, username } = profile;
       const { session, data } = await withAccessToken(current, (token) =>
-        authApi.updateProfile(token, { displayName }),
+        authApi.updateProfile(token, { displayName, username }),
       );
       return saveSession({ ...session, user: toUser(data), hasProfile: true });
     }),
