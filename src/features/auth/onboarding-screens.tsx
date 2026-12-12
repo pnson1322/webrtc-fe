@@ -26,45 +26,6 @@ function Copy({ children }: PropsWithChildren) {
   return <Text style={styles.copy}>{children}</Text>;
 }
 
-export function ForgotPasswordScreen() {
-  const { isApiMode, sendResetCode } = useAuth();
-  const { busy, error, run } = useAuthAction();
-  const [email, setEmail] = useState('');
-
-  if (isApiMode) {
-    return (
-      <AuthScreen title="Quên mật khẩu" backTo="/login">
-        <Copy>Máy chủ chưa hỗ trợ gửi mã đặt lại mật khẩu.</Copy>
-      </AuthScreen>
-    );
-  }
-
-  return (
-    <AuthScreen title="Quên mật khẩu" backTo="/login">
-      <TextField
-        label="Email"
-        value={email}
-        onChangeText={setEmail}
-        inputMode="email"
-        autoComplete="email"
-        autoCapitalize="none"
-        error={error}
-        editable={!busy}
-      />
-      <Button
-        label="Gửi mã OTP"
-        loading={busy}
-        onPress={() =>
-          void run(async () => {
-            await sendResetCode(email.trim());
-            router.push('/otp');
-          })
-        }
-      />
-    </AuthScreen>
-  );
-}
-
 export function ProfileSetupScreen() {
   const { user, completeProfile } = useAuth();
   const { busy, error, run } = useAuthAction();
