@@ -67,7 +67,16 @@ export function getVideoProfileLabel(quality: VideoQualityPreset): string {
   return VIDEO_PROFILES[quality].label;
 }
 
-export function buildRtcConfiguration(): RtcConfigSnapshot {
+export function buildRtcConfiguration(dynamicIceServers?: IceServerEntry[]): RtcConfigSnapshot {
+  if (dynamicIceServers) {
+    return {
+      iceServers: dynamicIceServers,
+      iceCandidatePoolSize: 4,
+      bundlePolicy: 'max-bundle',
+      rtcpMuxPolicy: 'require',
+    };
+  }
+
   const iceServers: IceServerEntry[] = [...DEFAULT_STUN_SERVERS];
   if (env.turnUrl) {
     iceServers.push({ urls: env.turnUrl });

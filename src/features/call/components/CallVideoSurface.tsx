@@ -1,4 +1,4 @@
-import { createElement, useCallback } from 'react';
+import { createElement, useCallback, type ComponentType } from 'react';
 import { Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { colors, fontFamily } from '@/theme';
@@ -7,7 +7,32 @@ import { CallAvatar } from './CallAvatar';
 
 interface StreamLike {
   getVideoTracks?: () => { enabled: boolean }[];
+  toURL?: () => string;
 }
+
+interface NativeRtcViewProps {
+  streamURL: string;
+  objectFit?: 'cover' | 'contain';
+  mirror?: boolean;
+  zOrder?: number;
+  style?: StyleProp<ViewStyle>;
+}
+
+function loadNativeRtcView(): ComponentType<NativeRtcViewProps> | null {
+  if (Platform.OS === 'web') return null;
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@livekit/react-native-webrtc') as {
+      RTCView?: ComponentType<NativeRtcViewProps>;
+    };
+    return mod?.RTCView ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const NativeRtcView = loadNativeRtcView();
 
 interface CallVideoSurfaceProps {
   stream: unknown;
@@ -22,6 +47,7 @@ interface CallVideoSurfaceProps {
   mirror?: boolean;
   muted?: boolean;
   objectFit?: 'cover' | 'contain';
+  zOrder?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -38,25 +64,31 @@ export function CallVideoSurface({
   mirror = false,
   muted = true,
   objectFit = 'cover',
+  zOrder = 0,
   style,
 }: CallVideoSurfaceProps) {
   const streamObj = stream as StreamLike | null | undefined;
-  const hasLiveVideo =
-    Platform.OS === 'web' &&
-    videoEnabled &&
-    Boolean(streamObj?.getVideoTracks && streamObj.getVideoTracks().some((t) => t.enabled));
+  const hasEnabledTrack = Boolean(
+    streamObj?.getVideoTracks && streamObj.getVideoTracks().some((t) => t.enabled),
+  );
+  const hasLiveWebVideo = Platform.OS === 'web' && videoEnabled && hasEnabledTrack;
+
+  const nativeStreamUrl =
+    Platform.OS !== 'web' && videoEnabled && hasEnabledTrack && typeof streamObj?.toURL === 'function'
+      ? streamObj.toURL()
+      : '';
 
   const attachVideoElement = useCallback(
     (node: unknown) => {
       if (Platform.OS !== 'web' || !node) return;
       const el = node as { srcObject?: unknown };
-      el.srcObject = hasLiveVideo ? stream : null;
+      el.srcObject = hasLiveWebVideo ? stream : null;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hasLiveVideo, stream, streamVersion],
+    [hasLiveWebVideo, stream, streamVersion],
   );
 
-  if (hasLiveVideo) {
+  if (hasLiveWebVideo) {
     return (
       <View style={[styles.container, { backgroundColor }, style]}>
         {createElement('video', {
@@ -71,6 +103,20 @@ export function CallVideoSurface({
             transform: mirror ? 'scaleX(-1)' : undefined,
           },
         })}
+      </View>
+    );
+  }
+
+  if (NativeRtcView && nativeStreamUrl) {
+    return (
+      <View style={[styles.container, { backgroundColor }, style]}>
+        <NativeRtcView
+          streamURL={nativeStreamUrl}
+          objectFit={objectFit}
+          mirror={mirror}
+          zOrder={zOrder}
+          style={styles.nativeVideo}
+        />
       </View>
     );
   }
@@ -92,6 +138,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     overflow: 'hidden',
+  },
+  nativeVideo: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
   },
   fallback: {
     alignItems: 'center',

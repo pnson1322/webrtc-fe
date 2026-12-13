@@ -2,11 +2,13 @@ import { Platform } from 'react-native';
 
 import type { AppSettings, CallKind } from '@/types';
 
+import type { IceCandidateJson } from './calls-socket';
 import {
   buildMediaConstraints,
   buildRtcConfiguration,
   detectWebRtcCapabilities,
   getVideoProfileLabel,
+  type IceServerEntry,
   type WebRtcCapabilities,
   type WebRtcStatsSnapshot,
 } from './webrtc-config';
@@ -30,6 +32,19 @@ export interface SignalingTransport {
   subscribe(listener: (message: SignalingMessage) => void): () => void;
 }
 
+export interface P2pSignalingCallbacks {
+  sendOffer: (callId: string, sdp: string) => Promise<unknown>;
+  sendAnswer: (callId: string, sdp: string) => Promise<unknown>;
+  sendIceCandidate: (callId: string, candidate: IceCandidateJson) => Promise<unknown>;
+}
+
+export interface StartP2pPeerOptions {
+  callId: string;
+  isCaller: boolean;
+  iceServers: IceServerEntry[];
+  signaling: P2pSignalingCallbacks;
+}
+
 export type AcquireMediaResult =
   | { ok: true; mode: WebRtcCapabilities['mode'] }
   | { ok: false; reason: 'permission-denied' | 'unavailable'; message: string };
@@ -40,12 +55,14 @@ interface MinimalTrack {
   stop: () => void;
   onended: (() => void) | null;
   getSettings?: () => { width?: number; height?: number };
+  _switchCamera?: () => void;
 }
 
 interface MinimalMediaStream {
   getTracks: () => MinimalTrack[];
   getAudioTracks: () => MinimalTrack[];
   getVideoTracks: () => MinimalTrack[];
+  toURL?: () => string;
 }
 
 interface MinimalSender {
@@ -53,15 +70,28 @@ interface MinimalSender {
   replaceTrack: (track: MinimalTrack | null) => Promise<void>;
 }
 
+interface MinimalSessionDescription {
+  type?: string;
+  sdp?: string;
+}
+
+interface MinimalIceCandidate {
+  candidate?: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string | null;
+  toJSON?: () => IceCandidateJson;
+}
+
 interface MinimalPeerConnection {
-  ontrack: ((event: { streams: MinimalMediaStream[] }) => void) | null;
-  onicecandidate: ((event: { candidate: unknown }) => void) | null;
+  ontrack: ((event: { streams?: MinimalMediaStream[]; track?: MinimalTrack }) => void) | null;
+  onicecandidate: ((event: { candidate: MinimalIceCandidate | null }) => void) | null;
   oniceconnectionstatechange: (() => void) | null;
   iceConnectionState: string;
   addTrack: (track: MinimalTrack, stream: MinimalMediaStream) => MinimalSender;
   getSenders: () => MinimalSender[];
-  createOffer: (options?: { iceRestart?: boolean }) => Promise<unknown>;
-  createAnswer: () => Promise<unknown>;
+  createOffer: (options?: { iceRestart?: boolean }) => Promise<MinimalSessionDescription>;
+  createAnswer: () => Promise<MinimalSessionDescription>;
   setLocalDescription: (desc?: unknown) => Promise<void>;
   setRemoteDescription: (desc: unknown) => Promise<void>;
   addIceCandidate: (candidate: unknown) => Promise<void>;
@@ -77,29 +107,97 @@ interface MinimalAnalyser {
 }
 
 interface MinimalAudioContext {
-  createMediaStreamSource: (stream: MinimalMediaStream) => { connect: (node: MinimalAnalyser) => void };
+  createMediaStreamSource: (stream: MinimalMediaStream) => {
+    connect: (node: MinimalAnalyser) => void;
+  };
   createAnalyser: () => MinimalAnalyser;
   close: () => Promise<void>;
 }
 
+interface MediaDevicesLike {
+  getUserMedia: (constraints: unknown) => Promise<MinimalMediaStream>;
+  getDisplayMedia?: (constraints: unknown) => Promise<MinimalMediaStream>;
+}
+
 type RtcPeerCtor = new (config?: unknown) => MinimalPeerConnection;
+type RtcSessionDescriptionCtor = new (init: { type: string; sdp: string }) => unknown;
+type RtcIceCandidateCtor = new (init: IceCandidateJson) => unknown;
+
+interface NativeWebRtcRuntime {
+  RTCPeerConnection?: RtcPeerCtor;
+  RTCSessionDescription?: RtcSessionDescriptionCtor;
+  RTCIceCandidate?: RtcIceCandidateCtor;
+  MediaStream?: new (tracks?: MinimalTrack[]) => MinimalMediaStream;
+  mediaDevices?: MediaDevicesLike;
+}
 
 type StatsListener = (snapshot: WebRtcStatsSnapshot) => void;
 type StreamListener = () => void;
 
+let cachedNativeRuntime: NativeWebRtcRuntime | null | undefined;
+
+/**
+ * Lazy-loads @livekit/react-native-webrtc on native platforms so Expo Go
+ * (where the native module is absent) falls back cleanly to mock mode.
+ */
+function getNativeWebRtcRuntime(): NativeWebRtcRuntime | null {
+  if (Platform.OS === 'web') return null;
+  if (cachedNativeRuntime !== undefined) return cachedNativeRuntime;
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@livekit/react-native-webrtc') as NativeWebRtcRuntime;
+    if (mod && typeof mod.RTCPeerConnection === 'function' && mod.mediaDevices) {
+      cachedNativeRuntime = mod;
+      return mod;
+    }
+  } catch {
+    // Native WebRTC module is not available in Expo Go.
+  }
+
+  cachedNativeRuntime = null;
+  return null;
+}
+
 function getPeerConnectionCtor(): RtcPeerCtor | null {
+  if (Platform.OS !== 'web') {
+    return getNativeWebRtcRuntime()?.RTCPeerConnection ?? null;
+  }
   if (typeof globalThis === 'undefined') return null;
   const candidate = (globalThis as Record<string, unknown>).RTCPeerConnection;
   return typeof candidate === 'function' ? (candidate as RtcPeerCtor) : null;
 }
 
-function getWebMediaDevices():
-  | {
-      getUserMedia: (constraints: unknown) => Promise<MinimalMediaStream>;
-      getDisplayMedia?: (constraints: unknown) => Promise<MinimalMediaStream>;
-    }
-  | null {
-  if (Platform.OS !== 'web' || typeof navigator === 'undefined') return null;
+function createSessionDescription(type: 'offer' | 'answer', sdp: string): unknown {
+  if (Platform.OS !== 'web') {
+    const Ctor = getNativeWebRtcRuntime()?.RTCSessionDescription;
+    if (Ctor) return new Ctor({ type, sdp });
+  }
+  return { type, sdp };
+}
+
+function createIceCandidate(candidate: IceCandidateJson): unknown {
+  if (Platform.OS !== 'web') {
+    const Ctor = getNativeWebRtcRuntime()?.RTCIceCandidate;
+    if (Ctor) return new Ctor(candidate);
+  }
+  return candidate;
+}
+
+function getPlatformMediaDevices(): MediaDevicesLike | null {
+  if (Platform.OS !== 'web') {
+    const nativeDevices = getNativeWebRtcRuntime()?.mediaDevices;
+    if (!nativeDevices || typeof nativeDevices.getUserMedia !== 'function') return null;
+    return {
+      getUserMedia: nativeDevices.getUserMedia.bind(nativeDevices),
+      getDisplayMedia:
+        typeof nativeDevices.getDisplayMedia === 'function'
+          ? nativeDevices.getDisplayMedia.bind(nativeDevices)
+          : undefined,
+    };
+  }
+
+  if (typeof navigator === 'undefined') return null;
   const nav = navigator as unknown as {
     mediaDevices?: {
       getUserMedia?: (constraints: unknown) => Promise<MinimalMediaStream>;
@@ -116,12 +214,35 @@ function getWebMediaDevices():
   };
 }
 
+function serializeCandidate(candidate: MinimalIceCandidate): IceCandidateJson {
+  if (typeof candidate.toJSON === 'function') {
+    return candidate.toJSON();
+  }
+  return {
+    candidate: candidate.candidate ?? '',
+    sdpMid: candidate.sdpMid ?? null,
+    sdpMLineIndex: candidate.sdpMLineIndex ?? null,
+    usernameFragment: candidate.usernameFragment ?? null,
+  };
+}
+
 class WebRtcEngine {
   private localStream: MinimalMediaStream | null = null;
   private remoteStream: MinimalMediaStream | null = null;
   private displayStream: MinimalMediaStream | null = null;
+
+  // Real 1:1 P2P signaling peer state
+  private peerPc: MinimalPeerConnection | null = null;
+  private activeCallId: string | null = null;
+  private isCaller = false;
+  private signalingCallbacks: P2pSignalingCallbacks | null = null;
+  private hasRemoteDescription = false;
+  private pendingRemoteCandidates: IceCandidateJson[] = [];
+
+  // Local loopback peer state (used only in demo/web-loopback mode)
   private senderPc: MinimalPeerConnection | null = null;
   private receiverPc: MinimalPeerConnection | null = null;
+
   private audioContext: MinimalAudioContext | null = null;
   private analyser: MinimalAnalyser | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
@@ -137,7 +258,19 @@ class WebRtcEngine {
   private mockPhaseTick = 0;
 
   getCapabilities(): WebRtcCapabilities {
-    return detectWebRtcCapabilities();
+    const base = detectWebRtcCapabilities();
+    if (Platform.OS !== 'web') {
+      const native = getNativeWebRtcRuntime();
+      if (native) {
+        return {
+          hasNativeWebRtc: true,
+          hasMediaDevices: Boolean(native.mediaDevices),
+          hasDisplayMedia: Boolean(native.mediaDevices?.getDisplayMedia),
+          mode: 'signaling',
+        };
+      }
+    }
+    return base;
   }
 
   getLocalStream(): unknown {
@@ -150,6 +283,10 @@ class WebRtcEngine {
 
   getDisplayStream(): unknown {
     return this.displayStream;
+  }
+
+  isP2pSignalingActive(): boolean {
+    return Boolean(this.peerPc && this.activeCallId && this.signalingCallbacks);
   }
 
   onStats(listener: StatsListener): () => void {
@@ -170,10 +307,182 @@ class WebRtcEngine {
     };
   }
 
-  setTransportKind(transport: 'p2p' | 'sfu' | 'relay') {
+  setTransportKind(transport: 'p2p' | 'sfu' | 'relay'): void {
     this.activeTransport = transport;
   }
 
+  /**
+   * Acquires local microphone (and camera for video calls) without creating a loopback peer.
+   * Used by real 1:1 P2P flows before sending call:invite or call:accept.
+   */
+  async prepareLocalMedia(
+    kind: CallKind,
+    settings: Pick<AppSettings, 'noiseSuppression' | 'videoQuality'>,
+    facingMode: 'front' | 'back' = 'front',
+  ): Promise<AcquireMediaResult> {
+    this.activeKind = kind;
+    this.currentQuality = settings.videoQuality;
+    this.cameraOn = kind === 'video';
+    this.micOn = true;
+    this.onHold = false;
+
+    const mediaDevices = getPlatformMediaDevices();
+    if (!mediaDevices) {
+      return {
+        ok: false,
+        reason: 'unavailable',
+        message: 'Media devices are not available in this runtime.',
+      };
+    }
+
+    try {
+      const constraints = buildMediaConstraints(kind, settings, facingMode);
+      const stream = await mediaDevices.getUserMedia(constraints);
+      this.replaceLocalStream(stream);
+      this.setupAudioAnalyser(stream);
+      this.emitStreamChange();
+      this.ensureStatsLoop();
+      return { ok: true, mode: 'signaling' };
+    } catch (error) {
+      const name = error instanceof Error ? error.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        return {
+          ok: false,
+          reason: 'permission-denied',
+          message: 'Microphone or camera permission was denied.',
+        };
+      }
+      return {
+        ok: false,
+        reason: 'unavailable',
+        message: 'Unable to access microphone or camera.',
+      };
+    }
+  }
+
+  /**
+   * Creates a real 1:1 RTCPeerConnection using dynamic ICE servers from GET /api/calls/ice-servers.
+   * Callee must call this BEFORE emitting call:accept.
+   */
+  startP2pPeerConnection(options: StartP2pPeerOptions): boolean {
+    const PeerCtor = getPeerConnectionCtor();
+    if (!PeerCtor) return false;
+
+    this.closePeersOnly();
+
+    this.activeCallId = options.callId;
+    this.isCaller = options.isCaller;
+    this.signalingCallbacks = options.signaling;
+    this.hasRemoteDescription = false;
+    this.pendingRemoteCandidates = [];
+
+    const rtcConfig = buildRtcConfiguration(options.iceServers);
+    const pc = new PeerCtor(rtcConfig);
+    this.peerPc = pc;
+
+    pc.onicecandidate = (event) => {
+      if (!event.candidate || !this.activeCallId || !this.signalingCallbacks) return;
+      const json = serializeCandidate(event.candidate);
+      void this.signalingCallbacks.sendIceCandidate(this.activeCallId, json).catch(() => {});
+    };
+
+    pc.ontrack = (event) => {
+      const incoming = event.streams?.[0];
+      if (incoming) {
+        this.remoteStream = incoming;
+        this.emitStreamChange();
+        return;
+      }
+      if (event.track) {
+        const existingTracks = this.remoteStream?.getTracks() ?? [];
+        const hasTrack = existingTracks.includes(event.track);
+        this.remoteStream = this.combineTracks(
+          hasTrack ? existingTracks : [...existingTracks, event.track],
+        );
+        this.emitStreamChange();
+      }
+    };
+
+    if (this.localStream) {
+      for (const track of this.localStream.getTracks()) {
+        pc.addTrack(track, this.localStream);
+      }
+    }
+
+    this.ensureStatsLoop();
+    return true;
+  }
+
+  async createAndSendOffer(options?: { iceRestart?: boolean }): Promise<boolean> {
+    if (!this.peerPc || !this.activeCallId || !this.signalingCallbacks) return false;
+    try {
+      if (options?.iceRestart) {
+        this.peerPc.restartIce?.();
+      }
+      const offer = await this.peerPc.createOffer(
+        options?.iceRestart ? { iceRestart: true } : undefined,
+      );
+      await this.peerPc.setLocalDescription(offer);
+      if (offer.sdp) {
+        await this.signalingCallbacks.sendOffer(this.activeCallId, offer.sdp);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  async handleRemoteOffer(callId: string, sdp: string): Promise<boolean> {
+    if (!this.peerPc || !this.signalingCallbacks || this.activeCallId !== callId) {
+      return false;
+    }
+    try {
+      await this.peerPc.setRemoteDescription(createSessionDescription('offer', sdp));
+      this.hasRemoteDescription = true;
+      await this.flushPendingIceCandidates();
+      const answer = await this.peerPc.createAnswer();
+      await this.peerPc.setLocalDescription(answer);
+      if (answer.sdp) {
+        await this.signalingCallbacks.sendAnswer(callId, answer.sdp);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  async handleRemoteAnswer(callId: string, sdp: string): Promise<boolean> {
+    if (!this.peerPc || this.activeCallId !== callId) {
+      return false;
+    }
+    try {
+      await this.peerPc.setRemoteDescription(createSessionDescription('answer', sdp));
+      this.hasRemoteDescription = true;
+      await this.flushPendingIceCandidates();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async addRemoteIceCandidate(callId: string, candidate: IceCandidateJson): Promise<void> {
+    if (!this.peerPc || this.activeCallId !== callId) return;
+    if (!this.hasRemoteDescription) {
+      this.pendingRemoteCandidates.push(candidate);
+      return;
+    }
+    try {
+      await this.peerPc.addIceCandidate(createIceCandidate(candidate));
+    } catch {
+      // Ignore stale or invalid ICE candidates.
+    }
+  }
+
+  /**
+   * Demo / loopback session starter used when running without a live signaling backend.
+   */
   async startSession(
     kind: CallKind,
     settings: Pick<AppSettings, 'noiseSuppression' | 'videoQuality'>,
@@ -186,7 +495,7 @@ class WebRtcEngine {
     this.onHold = false;
 
     const capabilities = this.getCapabilities();
-    const mediaDevices = getWebMediaDevices();
+    const mediaDevices = getPlatformMediaDevices();
 
     if (Platform.OS === 'web' && mediaDevices && capabilities.hasNativeWebRtc) {
       try {
@@ -204,10 +513,9 @@ class WebRtcEngine {
           return {
             ok: false,
             reason: 'permission-denied',
-            message: 'Trình duyệt đã từ chối quyền truy cập micro hoặc camera.',
+            message: 'Browser denied microphone or camera permission.',
           };
         }
-        // Fallback to mock media when running in headless or device-less environments.
         this.ensureStatsLoop();
         return { ok: true, mode: 'mock' };
       }
@@ -233,9 +541,9 @@ class WebRtcEngine {
     facingMode: 'front' | 'back' = 'front',
   ): Promise<AcquireMediaResult> {
     this.cameraOn = enabled;
-    const mediaDevices = getWebMediaDevices();
+    const mediaDevices = getPlatformMediaDevices();
 
-    if (Platform.OS === 'web' && mediaDevices) {
+    if (mediaDevices) {
       const existingVideo = this.localStream?.getVideoTracks() ?? [];
       if (enabled && existingVideo.length === 0) {
         try {
@@ -247,18 +555,17 @@ class WebRtcEngine {
           const newTrack = camStream.getVideoTracks()[0];
           if (newTrack) {
             if (this.localStream) {
-              const combined = this.combineTracks([
+              this.localStream = this.combineTracks([
                 ...this.localStream.getAudioTracks(),
                 newTrack,
               ]);
-              this.localStream = combined;
             } else {
               this.localStream = camStream;
             }
-            await this.rebindLoopbackVideoTrack(newTrack);
+            await this.rebindVideoTrack(newTrack);
             this.emitStreamChange();
           }
-          return { ok: true, mode: 'web-loopback' };
+          return { ok: true, mode: this.isP2pSignalingActive() ? 'signaling' : 'web-loopback' };
         } catch (error) {
           const name = error instanceof Error ? error.name : '';
           if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -266,7 +573,7 @@ class WebRtcEngine {
             return {
               ok: false,
               reason: 'permission-denied',
-              message: 'Quyền sử dụng camera đã bị từ chối.',
+              message: 'Camera permission was denied.',
             };
           }
           return { ok: true, mode: 'mock' };
@@ -277,7 +584,7 @@ class WebRtcEngine {
         track.enabled = enabled && !this.onHold;
       }
       this.emitStreamChange();
-      return { ok: true, mode: 'web-loopback' };
+      return { ok: true, mode: this.isP2pSignalingActive() ? 'signaling' : 'web-loopback' };
     }
 
     return { ok: true, mode: 'mock' };
@@ -287,9 +594,20 @@ class WebRtcEngine {
     settings: Pick<AppSettings, 'noiseSuppression' | 'videoQuality'>,
     nextFacing: 'front' | 'back',
   ): Promise<void> {
-    if (Platform.OS !== 'web') return;
-    const mediaDevices = getWebMediaDevices();
-    if (!mediaDevices || !this.cameraOn) return;
+    if (!this.cameraOn) return;
+
+    // On native @livekit/react-native-webrtc, tracks expose _switchCamera().
+    if (Platform.OS !== 'web') {
+      const videoTrack = this.localStream?.getVideoTracks()[0];
+      if (videoTrack && typeof videoTrack._switchCamera === 'function') {
+        videoTrack._switchCamera();
+        this.emitStreamChange();
+      }
+      return;
+    }
+
+    const mediaDevices = getPlatformMediaDevices();
+    if (!mediaDevices) return;
 
     try {
       const constraints = buildMediaConstraints('video', settings, nextFacing);
@@ -305,7 +623,7 @@ class WebRtcEngine {
       }
       const audioTracks = this.localStream?.getAudioTracks() ?? [];
       this.localStream = this.combineTracks([...audioTracks, nextTrack]);
-      await this.rebindLoopbackVideoTrack(nextTrack);
+      await this.rebindVideoTrack(nextTrack);
       this.emitStreamChange();
     } catch {
       // Ignore camera flip failures on single-camera devices.
@@ -327,9 +645,9 @@ class WebRtcEngine {
 
   async startScreenShare(onEnded?: () => void): Promise<boolean> {
     this.screenShareEndedCallback = onEnded ?? null;
-    const mediaDevices = getWebMediaDevices();
+    const mediaDevices = getPlatformMediaDevices();
 
-    if (Platform.OS === 'web' && mediaDevices?.getDisplayMedia) {
+    if (mediaDevices?.getDisplayMedia) {
       try {
         const display = await mediaDevices.getDisplayMedia({
           video: { frameRate: { ideal: 24 } },
@@ -343,7 +661,7 @@ class WebRtcEngine {
             void this.stopScreenShare();
             this.screenShareEndedCallback?.();
           };
-          await this.rebindLoopbackVideoTrack(displayTrack);
+          await this.rebindVideoTrack(displayTrack);
         }
         this.emitStreamChange();
         return true;
@@ -352,7 +670,7 @@ class WebRtcEngine {
       }
     }
 
-    return true;
+    return Platform.OS === 'web' ? false : true;
   }
 
   async stopScreenShare(): Promise<void> {
@@ -360,12 +678,23 @@ class WebRtcEngine {
     const cameraTrack = this.localStream?.getVideoTracks()[0] ?? null;
     if (cameraTrack) {
       cameraTrack.enabled = this.cameraOn && !this.onHold;
-      await this.rebindLoopbackVideoTrack(cameraTrack);
+      await this.rebindVideoTrack(cameraTrack);
     }
     this.emitStreamChange();
   }
 
+  /**
+   * Performs ICE restart.
+   * Per backend rules, in P2P signaling mode ONLY the caller sends a new offer with iceRestart: true.
+   */
   async restartIce(): Promise<boolean> {
+    if (this.peerPc && this.activeCallId && this.signalingCallbacks) {
+      if (!this.isCaller) {
+        return true;
+      }
+      return this.createAndSendOffer({ iceRestart: true });
+    }
+
     if (this.senderPc && this.receiverPc) {
       try {
         this.senderPc.restartIce?.();
@@ -380,6 +709,7 @@ class WebRtcEngine {
         return false;
       }
     }
+
     return true;
   }
 
@@ -394,10 +724,7 @@ class WebRtcEngine {
       this.localStream = null;
     }
     this.remoteStream = null;
-    this.senderPc?.close();
-    this.receiverPc?.close();
-    this.senderPc = null;
-    this.receiverPc = null;
+    this.closePeersOnly();
     if (this.audioContext) {
       await this.audioContext.close().catch(() => {});
       this.audioContext = null;
@@ -406,7 +733,35 @@ class WebRtcEngine {
     this.emitStreamChange();
   }
 
-  private replaceLocalStream(stream: MinimalMediaStream) {
+  private closePeersOnly(): void {
+    this.peerPc?.close();
+    this.peerPc = null;
+    this.activeCallId = null;
+    this.isCaller = false;
+    this.signalingCallbacks = null;
+    this.hasRemoteDescription = false;
+    this.pendingRemoteCandidates = [];
+
+    this.senderPc?.close();
+    this.receiverPc?.close();
+    this.senderPc = null;
+    this.receiverPc = null;
+  }
+
+  private async flushPendingIceCandidates(): Promise<void> {
+    if (!this.peerPc || this.pendingRemoteCandidates.length === 0) return;
+    const queued = [...this.pendingRemoteCandidates];
+    this.pendingRemoteCandidates = [];
+    for (const candidate of queued) {
+      try {
+        await this.peerPc.addIceCandidate(createIceCandidate(candidate));
+      } catch {
+        // Ignore invalid queued candidates.
+      }
+    }
+  }
+
+  private replaceLocalStream(stream: MinimalMediaStream): void {
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
         track.stop();
@@ -415,7 +770,7 @@ class WebRtcEngine {
     this.localStream = stream;
   }
 
-  private stopDisplayStreamOnly() {
+  private stopDisplayStreamOnly(): void {
     if (this.displayStream) {
       for (const track of this.displayStream.getTracks()) {
         track.onended = null;
@@ -426,9 +781,13 @@ class WebRtcEngine {
   }
 
   private combineTracks(tracks: MinimalTrack[]): MinimalMediaStream {
-    const MediaStreamCtor = (globalThis as Record<string, unknown>).MediaStream as
+    const NativeMediaStream =
+      Platform.OS !== 'web' ? getNativeWebRtcRuntime()?.MediaStream : undefined;
+    const WebMediaStream = (globalThis as Record<string, unknown>).MediaStream as
       | (new (tracks?: MinimalTrack[]) => MinimalMediaStream)
       | undefined;
+    const MediaStreamCtor = NativeMediaStream ?? WebMediaStream;
+
     if (typeof MediaStreamCtor === 'function') {
       return new MediaStreamCtor(tracks);
     }
@@ -443,8 +802,7 @@ class WebRtcEngine {
     const PeerCtor = getPeerConnectionCtor();
     if (!PeerCtor || !this.localStream) return;
 
-    this.senderPc?.close();
-    this.receiverPc?.close();
+    this.closePeersOnly();
 
     const rtcConfig = buildRtcConfiguration();
     const sender = new PeerCtor(rtcConfig);
@@ -482,25 +840,33 @@ class WebRtcEngine {
     await sender.setRemoteDescription(answer);
   }
 
-  private async rebindLoopbackVideoTrack(nextTrack: MinimalTrack): Promise<void> {
-    if (!this.senderPc || !this.localStream) return;
-    const videoSender = this.senderPc.getSenders().find((s) => s.track?.kind === 'video');
+  private async rebindVideoTrack(nextTrack: MinimalTrack): Promise<void> {
+    const targetPc = this.peerPc ?? this.senderPc;
+    if (!targetPc || !this.localStream) return;
+
+    const videoSender = targetPc.getSenders().find((s) => s.track?.kind === 'video');
     if (videoSender) {
       await videoSender.replaceTrack(nextTrack).catch(() => {});
       return;
     }
-    this.senderPc.addTrack(nextTrack, this.localStream);
-    await this.restartIce();
+
+    targetPc.addTrack(nextTrack, this.localStream);
+    if (this.peerPc) {
+      await this.createAndSendOffer();
+    } else {
+      await this.restartIce();
+    }
   }
 
-  private setupAudioAnalyser(stream: MinimalMediaStream) {
+  private setupAudioAnalyser(stream: MinimalMediaStream): void {
     if (Platform.OS !== 'web' || typeof globalThis === 'undefined') return;
-    const AudioCtx = (
-      globalThis as unknown as {
-        AudioContext?: new () => MinimalAudioContext;
-        webkitAudioContext?: new () => MinimalAudioContext;
-      }
-    ).AudioContext ??
+    const AudioCtx =
+      (
+        globalThis as unknown as {
+          AudioContext?: new () => MinimalAudioContext;
+          webkitAudioContext?: new () => MinimalAudioContext;
+        }
+      ).AudioContext ??
       (globalThis as unknown as { webkitAudioContext?: new () => MinimalAudioContext })
         .webkitAudioContext;
 
@@ -541,22 +907,42 @@ class WebRtcEngine {
     const audioLevel = this.readAudioLevel();
     let latencyMs = 46;
     let packetLossPct = 0;
+    let transport: 'p2p' | 'sfu' | 'relay' = this.activeTransport;
     let resolution =
       this.activeKind === 'voice' ? 'Opus 48kHz' : getVideoProfileLabel(this.currentQuality);
 
-    if (this.senderPc && typeof this.senderPc.getStats === 'function') {
+    const statsPc = this.peerPc ?? this.senderPc;
+    if (statsPc && typeof statsPc.getStats === 'function') {
       try {
-        const report = await this.senderPc.getStats();
+        const report = await statsPc.getStats();
+        let selectedLocalCandidateId: string | null = null;
+        let selectedRemoteCandidateId: string | null = null;
+        const candidateTypes = new Map<string, string>();
+
         report.forEach((stat) => {
+          if (
+            (stat.type === 'local-candidate' || stat.type === 'remote-candidate') &&
+            typeof stat.id === 'string' &&
+            typeof stat.candidateType === 'string'
+          ) {
+            candidateTypes.set(stat.id, stat.candidateType);
+          }
           if (stat.type === 'candidate-pair' && stat.state === 'succeeded') {
-            const rtt = typeof stat.currentRoundTripTime === 'number' ? stat.currentRoundTripTime : 0;
+            const rtt =
+              typeof stat.currentRoundTripTime === 'number' ? stat.currentRoundTripTime : 0;
             if (rtt > 0) latencyMs = Math.max(8, Math.round(rtt * 1000));
+            if (typeof stat.localCandidateId === 'string') {
+              selectedLocalCandidateId = stat.localCandidateId;
+            }
+            if (typeof stat.remoteCandidateId === 'string') {
+              selectedRemoteCandidateId = stat.remoteCandidateId;
+            }
           }
           if (stat.type === 'outbound-rtp' && stat.kind === 'video') {
             const width = typeof stat.frameWidth === 'number' ? stat.frameWidth : 0;
             const height = typeof stat.frameHeight === 'number' ? stat.frameHeight : 0;
             if (width > 0 && height > 0) {
-              resolution = height >= 720 ? `HD ${height}p` : `${width}×${height}`;
+              resolution = height >= 720 ? `HD ${height}p` : `${width}x${height}`;
             }
           }
           if (stat.type === 'remote-inbound-rtp') {
@@ -566,6 +952,16 @@ class WebRtcEngine {
             }
           }
         });
+
+        if (this.activeTransport !== 'sfu' && (selectedLocalCandidateId || selectedRemoteCandidateId)) {
+          const localType = selectedLocalCandidateId
+            ? candidateTypes.get(selectedLocalCandidateId)
+            : undefined;
+          const remoteType = selectedRemoteCandidateId
+            ? candidateTypes.get(selectedRemoteCandidateId)
+            : undefined;
+          transport = localType === 'relay' || remoteType === 'relay' ? 'relay' : 'p2p';
+        }
       } catch {
         // Fallback to default snapshot values.
       }
@@ -573,14 +969,14 @@ class WebRtcEngine {
 
     return {
       resolution,
-      transport: this.activeTransport,
+      transport,
       latencyMs,
       packetLossPct,
       audioLevel,
     };
   }
 
-  private ensureStatsLoop() {
+  private ensureStatsLoop(): void {
     if (this.statsTimer || this.statsListeners.size === 0) return;
     this.statsTimer = setInterval(() => {
       void this.collectStatsSnapshot().then((snapshot) => {
@@ -591,14 +987,14 @@ class WebRtcEngine {
     }, 800);
   }
 
-  private stopStatsLoop() {
+  private stopStatsLoop(): void {
     if (this.statsTimer) {
       clearInterval(this.statsTimer);
       this.statsTimer = null;
     }
   }
 
-  private emitStreamChange() {
+  private emitStreamChange(): void {
     for (const listener of this.streamListeners) {
       listener();
     }
