@@ -74,6 +74,12 @@ export interface BackendChatGroupDto {
   name: string;
 }
 
+export interface BackendGroupDto {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
 export interface BackendCallInfoDto {
   type: BackendCallType;
   status: BackendCallMessageStatus;
@@ -273,6 +279,24 @@ export const callsApi = {
   /** GET /api/users/me */
   async getCurrentUser(): Promise<BackendUserProfileDto> {
     const { data } = await requestEnvelope<BackendUserProfileDto>('/api/users/me', {
+      method: 'GET',
+    });
+    return data;
+  },
+
+  /** GET /api/friends */
+  async listFriends(limit = 50): Promise<User[]> {
+    const query = buildQuery({ limit });
+    const { data } = await requestEnvelope<BackendUserSummaryDto[]>(`/api/friends${query}`, {
+      method: 'GET',
+    });
+    return data.map(toUser);
+  },
+
+  /** GET /api/groups */
+  async listGroups(limit = 50): Promise<BackendGroupDto[]> {
+    const query = buildQuery({ limit });
+    const { data } = await requestEnvelope<BackendGroupDto[]>(`/api/groups${query}`, {
       method: 'GET',
     });
     return data;

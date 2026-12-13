@@ -7,10 +7,16 @@ export type AuthChallenge =
 
 export interface Session {
   token: string;
+  accessToken?: string;
+  refreshToken?: string;
   user: User;
   hasProfile: boolean;
   hasCompletedPermissions: boolean;
 }
+
+export type LoginResult =
+  | { kind: 'session'; session: Session }
+  | { kind: 'challenge'; challenge: AuthChallenge };
 
 export type VerifyOtpResult =
   { purpose: 'sign-in'; session: Session } | { purpose: 'reset'; resetToken: string };

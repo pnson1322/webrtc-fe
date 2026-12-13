@@ -23,6 +23,7 @@ interface RealCallContext {
   kind: CallKind;
   isGroup: boolean;
   isCaller: boolean;
+  hasBeenAccepted: boolean;
   micEnabled: boolean;
   cameraEnabled: boolean;
   iceServers: IceServerEntry[];
@@ -50,6 +51,7 @@ function attachP2pSignalingListeners(ctx: RealCallContext): void {
   if (ctx.isCaller) {
     const unsubAccepted = callsSocketClient.onCallAccepted((event) => {
       if (event.callId !== ctx.callId) return;
+      ctx.hasBeenAccepted = true;
       webRtcEngine.startP2pPeerConnection({
         callId: ctx.callId,
         isCaller: true,
@@ -121,6 +123,7 @@ export const realCallAdapter: CallService = {
         kind,
         isGroup: true,
         isCaller: true,
+        hasBeenAccepted: true,
         micEnabled: true,
         cameraEnabled: kind === 'video',
         iceServers: [],
@@ -144,6 +147,7 @@ export const realCallAdapter: CallService = {
       kind,
       isGroup: false,
       isCaller: true,
+      hasBeenAccepted: false,
       micEnabled: true,
       cameraEnabled: kind === 'video',
       iceServers,
@@ -171,6 +175,7 @@ export const realCallAdapter: CallService = {
         kind,
         isGroup: true,
         isCaller: false,
+        hasBeenAccepted: true,
         micEnabled: true,
         cameraEnabled: kind === 'video',
         iceServers: [],
@@ -194,6 +199,7 @@ export const realCallAdapter: CallService = {
       kind,
       isGroup: false,
       isCaller: false,
+      hasBeenAccepted: true,
       micEnabled: true,
       cameraEnabled: kind === 'video',
       iceServers,
@@ -233,8 +239,8 @@ export const realCallAdapter: CallService = {
   async endCall(callId, summary?: CallEndSummaryPayload): Promise<void> {
     const ctx = activeContext;
     const isGroup = Boolean(summary?.isGroup ?? ctx?.isGroup);
-    const wasRingingCaller = Boolean(
-      ctx && !ctx.isGroup && ctx.isCaller && (summary?.durationSec ?? 0) === 0,
+    const preferCancel = Boolean(
+      ctx && !ctx.isGroup && ctx.isCaller && !ctx.hasBeenAccepted,
     );
 
     clearActiveContext();
@@ -247,10 +253,22 @@ export const realCallAdapter: CallService = {
     }
 
     if (callId && callsSocketClient.isConnected()) {
-      if (wasRingingCaller) {
-        await callsSocketClient.cancel(callId).catch(() => {});
+      if (preferCancel) {
+        try {
+          await callsSocketClient.cancel(callId);
+        } catch (error) {
+          if (error instanceof CallSocketError && error.code === 'invalid_state') {
+            await callsSocketClient.hangup(callId).catch(() => {});
+          }
+        }
       } else {
-        await callsSocketClient.hangup(callId).catch(() => {});
+        try {
+          await callsSocketClient.hangup(callId);
+        } catch (error) {
+          if (error instanceof CallSocketError && error.code === 'invalid_state') {
+            await callsSocketClient.cancel(callId).catch(() => {});
+          }
+        }
       }
     }
   },

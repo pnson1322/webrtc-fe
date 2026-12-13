@@ -11,7 +11,7 @@ interface AuthContextValue {
   status: AuthStatus;
   challenge: AuthChallenge | null;
   canResetPassword: boolean;
-  login(credentials: Credentials): Promise<void>;
+  login(credentials: Credentials): Promise<'ready' | 'otp'>;
   register(credentials: Credentials): Promise<void>;
   loginWithGoogle(): Promise<void>;
   sendResetCode(email: string): Promise<void>;
@@ -67,7 +67,18 @@ export function AuthProvider({ children }: PropsWithChildren) {
     status: getStatus(),
     challenge,
     canResetPassword: resetToken !== null,
-    login: (credentials) => beginChallenge(authService.login(credentials)),
+    async login(credentials) {
+      const result = await authService.login(credentials);
+      if (result.kind === 'session') {
+        setSession(result.session);
+        setChallenge(null);
+        setResetToken(null);
+        return 'ready';
+      }
+      setResetToken(null);
+      setChallenge(result.challenge);
+      return 'otp';
+    },
     register: (credentials) => beginChallenge(authService.register(credentials)),
     loginWithGoogle: () => beginChallenge(authService.loginWithGoogle()),
     sendResetCode: (email) => beginChallenge(authService.sendResetCode(email)),

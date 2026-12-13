@@ -3,10 +3,12 @@ import MessageCircle from 'lucide-react-native/icons/message-circle';
 import PhoneOff from 'lucide-react-native/icons/phone-off';
 import Star from 'lucide-react-native/icons/star';
 import Video from 'lucide-react-native/icons/video';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar, Button, Card } from '@/components/ui';
+import { CallSocketError, getCallSocketErrorMessage } from '@/services/calls-socket';
 import { colors, fontFamily, radius, spacing } from '@/theme';
 
 import { formatCallDuration, useCallSessionLifecycle } from './hooks/use-call-timer';
@@ -27,6 +29,8 @@ export function EndedCallScreen() {
   const toggleFeedbackTag = useCallStore((s) => s.toggleFeedbackTag);
   const submitFeedback = useCallStore((s) => s.submitFeedback);
   const startOutgoingCall = useCallStore((s) => s.startOutgoingCall);
+  const startGroupCall = useCallStore((s) => s.startGroupCall);
+  const [callAgainError, setCallAgainError] = useState<string | null>(null);
 
   const peerName = lastSummary?.peerName ?? peer.displayName;
   const avatarColor = lastSummary?.peerAvatarColor ?? peer.avatarColor ?? colors.sky;
@@ -43,14 +47,34 @@ export function EndedCallScreen() {
   const conversationId = lastSummary?.conversationId ?? 'lan-anh';
 
   async function handleCallAgain() {
-    await startOutgoingCall({
-      conversationId,
-      peer,
-      kind: lastSummary?.kind ?? 'video',
-      isGroup: lastSummary?.isGroup ?? false,
-      title: peerName,
-    });
-    router.replace('/call/outgoing');
+    setCallAgainError(null);
+    try {
+      if (lastSummary?.isGroup) {
+        await startGroupCall({
+          conversationId,
+          title: peerName,
+        });
+        router.replace('/call/group');
+        return;
+      }
+
+      await startOutgoingCall({
+        conversationId,
+        peer,
+        kind: lastSummary?.kind ?? 'video',
+        isGroup: false,
+        title: peerName,
+      });
+      router.replace('/call/outgoing');
+    } catch (error) {
+      if (error instanceof CallSocketError) {
+        setCallAgainError(getCallSocketErrorMessage(error.code));
+      } else if (error instanceof Error) {
+        setCallAgainError(error.message);
+      } else {
+        setCallAgainError('Unable to start the call.');
+      }
+    }
   }
 
   async function handleDone() {
@@ -154,6 +178,12 @@ export function EndedCallScreen() {
       </Card>
 
       <View style={styles.spacer} />
+
+      {callAgainError ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{callAgainError}</Text>
+        </View>
+      ) : null}
 
       <View style={styles.actionsRow}>
         <Button
@@ -301,6 +331,22 @@ const styles = StyleSheet.create({
   },
   tagTextActive: {
     color: colors.lime,
+  },
+  errorBanner: {
+    width: '100%',
+    marginBottom: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 106, 85, 0.16)',
+    borderWidth: 1,
+    borderColor: colors.coralSoft,
+  },
+  errorText: {
+    fontSize: 13,
+    fontFamily: fontFamily.semibold,
+    color: colors.coralSoft,
+    textAlign: 'center',
   },
   actionsRow: {
     width: '100%',

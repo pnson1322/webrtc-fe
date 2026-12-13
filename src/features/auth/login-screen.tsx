@@ -45,8 +45,12 @@ export function LoginScreen() {
     setSubmitted(true);
     if (!contact || password.length < 8) return;
     void run(async () => {
-      await login(email ? { email: contact, password } : { phone: contact, password });
-      router.push('/otp');
+      const nextStep = await login(
+        email ? { email: contact, password } : { phone: contact, password },
+      );
+      if (nextStep === 'otp') {
+        router.push('/otp');
+      }
     });
   }
 
