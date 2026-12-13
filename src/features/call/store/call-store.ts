@@ -103,6 +103,10 @@ interface CallStoreState {
   participants: CallParticipant[];
   micEnabled: boolean;
   cameraEnabled: boolean;
+  remoteMicEnabled: boolean;
+  remoteCameraEnabled: boolean;
+  isCaller: boolean;
+  endReason: string | null;
   speakerOn: boolean;
   isOnHold: boolean;
   cameraFacing: 'front' | 'back';
@@ -161,6 +165,23 @@ interface CallStoreState {
   triggerPermissionDeniedDemo: () => void;
   setReminderNotice: (notice: string | null) => void;
   refreshCallHistory: () => Promise<void>;
+  receiveIncomingCall: (input: {
+    callId: string;
+    caller: User;
+    kind: CallKind;
+    selfUser?: User;
+  }) => void;
+  receiveIncomingGroupCall: (input: {
+    callId: string;
+    groupId: string;
+    groupName?: string;
+    startedBy: User;
+    kind: CallKind;
+    selfUser?: User;
+  }) => void;
+  setRemoteMediaState: (audio: boolean, video: boolean) => void;
+  handleRemoteCallEnded: (callId: string, reason: string) => Promise<boolean>;
+  handleSessionReplaced: () => Promise<boolean>;
 }
 
 const DEFAULT_PEER: User = { ...lanAnh, avatarColor: colors.sky };
@@ -178,6 +199,10 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
   participants: buildDirectParticipants(DEFAULT_PEER, currentUser, true),
   micEnabled: true,
   cameraEnabled: false,
+  remoteMicEnabled: true,
+  remoteCameraEnabled: true,
+  isCaller: false,
+  endReason: null,
   speakerOn: true,
   isOnHold: false,
   cameraFacing: 'front',
@@ -960,5 +985,121 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
   refreshCallHistory: async () => {
     const history = await callService.getCallHistory();
     set({ callHistory: history });
+  },
+
+  receiveIncomingCall: ({ callId, caller, kind, selfUser = currentUser }) => {
+    set({
+      phase: 'incoming',
+      previousActivePhase: kind,
+      callId,
+      conversationId: caller.id,
+      title: caller.displayName,
+      peer: caller,
+      isGroup: false,
+      isCaller: false,
+      endReason: null,
+      kind,
+      participants: buildDirectParticipants(caller, selfUser, kind === 'video'),
+      micEnabled: true,
+      cameraEnabled: kind === 'video',
+      remoteMicEnabled: true,
+      remoteCameraEnabled: kind === 'video',
+      speakerOn: true,
+      isOnHold: false,
+      isScreenSharing: false,
+      durationSec: 0,
+      reminderNotice: null,
+      feedbackSubmitted: false,
+    });
+  },
+
+  receiveIncomingGroupCall: ({
+    callId,
+    groupId,
+    groupName,
+    startedBy,
+    kind,
+    selfUser = currentUser,
+  }) => {
+    const displayTitle = groupName || startedBy.displayName;
+    set({
+      phase: 'incoming',
+      previousActivePhase: 'group',
+      callId,
+      conversationId: groupId,
+      title: displayTitle,
+      peer: startedBy,
+      isGroup: true,
+      isCaller: false,
+      endReason: null,
+      kind,
+      participants: buildGroupParticipants([startedBy], selfUser),
+      micEnabled: true,
+      cameraEnabled: kind === 'video',
+      remoteMicEnabled: true,
+      remoteCameraEnabled: kind === 'video',
+      speakerOn: true,
+      isOnHold: false,
+      isScreenSharing: false,
+      durationSec: 0,
+      reminderNotice: null,
+      feedbackSubmitted: false,
+    });
+  },
+
+  setRemoteMediaState: (audio, video) => {
+    set((state) => ({
+      remoteMicEnabled: audio,
+      remoteCameraEnabled: video,
+      participants: state.participants.map((p) =>
+        p.isSelf ? p : { ...p, micEnabled: audio, cameraEnabled: video },
+      ),
+    }));
+  },
+
+  handleRemoteCallEnded: async (callId, reason) => {
+    const state = get();
+    if (state.phase === 'idle' || state.phase === 'ended') {
+      return false;
+    }
+    if (state.callId && state.callId !== callId) {
+      return false;
+    }
+
+    const summary: CallSummary = {
+      callId: state.callId,
+      conversationId: state.conversationId,
+      peerName: state.title || state.peer.displayName,
+      peerAvatarColor: state.peer.avatarColor,
+      kind: state.kind,
+      isGroup: state.isGroup,
+      durationSec: state.durationSec,
+      resolution: state.metrics.resolution,
+      transport: state.metrics.transport,
+      avgLatencyMs: state.metrics.latencyMs,
+    };
+
+    await webRtcEngine.dispose();
+    const history = await callService.getCallHistory().catch(() => state.callHistory);
+
+    set({
+      phase: 'ended',
+      endReason: reason,
+      isScreenSharing: false,
+      isOnHold: false,
+      lastSummary: summary,
+      callHistory: history,
+      feedbackSubmitted: false,
+    });
+    return true;
+  },
+
+  handleSessionReplaced: async () => {
+    const state = get();
+    // Per backend rules, session:replaced only affects 1:1 calls, not LiveKit group calls.
+    if (state.isGroup || state.phase === 'idle' || state.phase === 'ended') {
+      return false;
+    }
+    return get().handleRemoteCallEnded(state.callId, 'session_replaced');
   },
 }));

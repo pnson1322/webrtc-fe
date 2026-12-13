@@ -10,6 +10,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
 import { AuthProvider, useAuth } from '@/features/auth/auth-provider';
+import { CallSessionBridge } from '@/features/call/call-session-bridge';
 import { colors } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {
@@ -49,6 +50,7 @@ function AppStack() {
   return (
     <ThemeProvider value={theme}>
       <StatusBar style="light" />
+      <CallSessionBridge />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
         <Stack.Screen name="index" />
         <Stack.Protected guard={status !== 'ready'}>
