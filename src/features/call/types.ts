@@ -20,6 +20,7 @@ export interface CallParticipant {
   micEnabled: boolean;
   cameraEnabled: boolean;
   tileBg: string;
+  videoStream?: unknown;
 }
 
 export interface CallMetrics {

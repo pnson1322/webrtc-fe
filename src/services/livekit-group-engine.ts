@@ -1,0 +1,304 @@
+import {
+  Room,
+  RoomEvent,
+  Track,
+  type LocalVideoTrack,
+  type Participant,
+  type RemoteParticipant,
+} from 'livekit-client';
+import { Platform } from 'react-native';
+
+import type { CallKind } from '@/types';
+
+export interface LiveKitParticipantSnapshot {
+  identity: string;
+  name: string;
+  isSelf: boolean;
+  isSpeaking: boolean;
+  micEnabled: boolean;
+  cameraEnabled: boolean;
+  videoStream: unknown;
+}
+
+export type LiveKitConnectionStatus = 'disconnected' | 'connected' | 'reconnecting';
+
+type ParticipantsListener = (participants: LiveKitParticipantSnapshot[]) => void;
+type ConnectionListener = (status: LiveKitConnectionStatus) => void;
+
+let globalsRegistered = false;
+
+/**
+ * Registers LiveKit React Native WebRTC globals lazily on native platforms.
+ * Guarded so Expo Go (without native modules) does not crash on import.
+ */
+function ensureNativeLiveKitGlobals(): void {
+  if (Platform.OS === 'web' || globalsRegistered) return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const livekitRn = require('@livekit/react-native') as {
+      registerGlobals?: () => void;
+    };
+    if (typeof livekitRn?.registerGlobals === 'function') {
+      livekitRn.registerGlobals();
+      globalsRegistered = true;
+    }
+  } catch {
+    // Native LiveKit module is unavailable in Expo Go.
+  }
+}
+
+function wrapVideoTrackAsStream(track: unknown): unknown {
+  if (!track || typeof track !== 'object') return null;
+
+  const trackRecord = track as {
+    mediaStream?: unknown;
+    mediaStreamTrack?: unknown;
+  };
+
+  if (trackRecord.mediaStream) {
+    return trackRecord.mediaStream;
+  }
+
+  const rawTrack = trackRecord.mediaStreamTrack;
+  if (!rawTrack) return null;
+
+  const MediaStreamCtor = (globalThis as Record<string, unknown>).MediaStream as
+    | (new (tracks?: unknown[]) => unknown)
+    | undefined;
+  if (typeof MediaStreamCtor === 'function') {
+    try {
+      return new MediaStreamCtor([rawTrack]);
+    } catch {
+      // Fall through to lightweight stream wrapper.
+    }
+  }
+
+  return {
+    getTracks: () => [rawTrack],
+    getAudioTracks: () => [],
+    getVideoTracks: () => [rawTrack],
+  };
+}
+
+function buildParticipantSnapshot(
+  participant: Participant,
+  isSelf: boolean,
+  speakingIds: Set<string>,
+): LiveKitParticipantSnapshot {
+  const micPub = participant.getTrackPublication(Track.Source.Microphone);
+  const camPub = participant.getTrackPublication(Track.Source.Camera);
+
+  const micEnabled = Boolean(micPub && !micPub.isMuted);
+  const cameraEnabled = Boolean(camPub && !camPub.isMuted && camPub.track);
+  const videoStream = cameraEnabled ? wrapVideoTrackAsStream(camPub?.track) : null;
+
+  return {
+    identity: participant.identity,
+    name: participant.name || participant.identity,
+    isSelf,
+    isSpeaking: speakingIds.has(participant.identity) || participant.isSpeaking,
+    micEnabled,
+    cameraEnabled,
+    videoStream,
+  };
+}
+
+class LiveKitGroupEngine {
+  private room: Room | null = null;
+  private speakingIds = new Set<string>();
+  private micEnabled = true;
+  private cameraEnabled = true;
+  private onHold = false;
+  private facingMode: 'user' | 'environment' = 'user';
+
+  private participantsListeners = new Set<ParticipantsListener>();
+  private connectionListeners = new Set<ConnectionListener>();
+
+  isConnected(): boolean {
+    return this.room !== null;
+  }
+
+  onParticipantsChange(listener: ParticipantsListener): () => void {
+    this.participantsListeners.add(listener);
+    return () => {
+      this.participantsListeners.delete(listener);
+    };
+  }
+
+  onConnectionChange(listener: ConnectionListener): () => void {
+    this.connectionListeners.add(listener);
+    return () => {
+      this.connectionListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Connects to a LiveKit room immediately using the short-lived (60s) token
+   * returned by group-call:start or group-call:join.
+   * Per backend rules, adaptiveStream and dynacast are enabled, and only
+   * microphone and camera tracks may be published (no screen share / data messages).
+   */
+  async connect(url: string, token: string, kind: CallKind): Promise<void> {
+    await this.disconnect();
+    ensureNativeLiveKitGlobals();
+
+    const room = new Room({
+      adaptiveStream: true,
+      dynacast: true,
+    });
+
+    this.room = room;
+    this.speakingIds.clear();
+    this.micEnabled = true;
+    this.cameraEnabled = kind === 'video';
+    this.onHold = false;
+    this.facingMode = 'user';
+
+    this.bindRoomEvents(room);
+
+    try {
+      await room.connect(url, token);
+      await room.localParticipant.setMicrophoneEnabled(true);
+      await room.localParticipant.setCameraEnabled(kind === 'video');
+      this.emitConnection('connected');
+      this.emitParticipants();
+    } catch (error) {
+      await this.disconnect();
+      throw error;
+    }
+  }
+
+  /**
+   * Leaving a group call only requires disconnecting from LiveKit.
+   * There is no leave event on the /calls socket.
+   */
+  async disconnect(): Promise<void> {
+    const active = this.room;
+    this.room = null;
+    this.speakingIds.clear();
+    if (active) {
+      active.removeAllListeners();
+      await active.disconnect().catch(() => {});
+    }
+    this.emitConnection('disconnected');
+  }
+
+  async setMicEnabled(enabled: boolean): Promise<void> {
+    this.micEnabled = enabled;
+    if (!this.room) return;
+    await this.room.localParticipant.setMicrophoneEnabled(enabled && !this.onHold);
+    this.emitParticipants();
+  }
+
+  async setCameraEnabled(enabled: boolean): Promise<void> {
+    this.cameraEnabled = enabled;
+    if (!this.room) return;
+    await this.room.localParticipant.setCameraEnabled(enabled && !this.onHold);
+    this.emitParticipants();
+  }
+
+  async switchCamera(): Promise<void> {
+    if (!this.room || !this.cameraEnabled) return;
+    const nextFacing = this.facingMode === 'user' ? 'environment' : 'user';
+    this.facingMode = nextFacing;
+
+    const camPub = this.room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const localTrack = camPub?.track as LocalVideoTrack | undefined;
+    if (!localTrack) return;
+
+    const rawTrack = localTrack.mediaStreamTrack as
+      | (MediaStreamTrack & { _switchCamera?: () => void })
+      | undefined;
+
+    if (Platform.OS !== 'web' && rawTrack && typeof rawTrack._switchCamera === 'function') {
+      rawTrack._switchCamera();
+      this.emitParticipants();
+      return;
+    }
+
+    if (typeof localTrack.restartTrack === 'function') {
+      await localTrack.restartTrack({ facingMode: nextFacing }).catch(() => {});
+      this.emitParticipants();
+    }
+  }
+
+  async setHold(onHold: boolean): Promise<void> {
+    this.onHold = onHold;
+    if (!this.room) return;
+    await this.room.localParticipant.setMicrophoneEnabled(!onHold && this.micEnabled);
+    await this.room.localParticipant.setCameraEnabled(!onHold && this.cameraEnabled);
+    this.emitParticipants();
+  }
+
+  getParticipantsSnapshot(): LiveKitParticipantSnapshot[] {
+    if (!this.room) return [];
+
+    const remoteList: LiveKitParticipantSnapshot[] = [];
+    this.room.remoteParticipants.forEach((participant: RemoteParticipant) => {
+      remoteList.push(buildParticipantSnapshot(participant, false, this.speakingIds));
+    });
+
+    const localSnapshot = buildParticipantSnapshot(
+      this.room.localParticipant,
+      true,
+      this.speakingIds,
+    );
+
+    return [...remoteList, localSnapshot];
+  }
+
+  private bindRoomEvents(room: Room): void {
+    const syncParticipants = () => {
+      if (this.room !== room) return;
+      this.emitParticipants();
+    };
+
+    room.on(RoomEvent.ParticipantConnected, syncParticipants);
+    room.on(RoomEvent.ParticipantDisconnected, syncParticipants);
+    room.on(RoomEvent.TrackSubscribed, syncParticipants);
+    room.on(RoomEvent.TrackUnsubscribed, syncParticipants);
+    room.on(RoomEvent.TrackMuted, syncParticipants);
+    room.on(RoomEvent.TrackUnmuted, syncParticipants);
+    room.on(RoomEvent.LocalTrackPublished, syncParticipants);
+    room.on(RoomEvent.LocalTrackUnpublished, syncParticipants);
+
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+      if (this.room !== room) return;
+      this.speakingIds = new Set(speakers.map((speaker) => speaker.identity));
+      this.emitParticipants();
+    });
+
+    room.on(RoomEvent.Reconnecting, () => {
+      if (this.room !== room) return;
+      this.emitConnection('reconnecting');
+    });
+
+    room.on(RoomEvent.Reconnected, () => {
+      if (this.room !== room) return;
+      this.emitConnection('connected');
+      this.emitParticipants();
+    });
+
+    room.on(RoomEvent.Disconnected, () => {
+      if (this.room !== room) return;
+      this.room = null;
+      this.speakingIds.clear();
+      this.emitConnection('disconnected');
+    });
+  }
+
+  private emitParticipants(): void {
+    const snapshot = this.getParticipantsSnapshot();
+    for (const listener of this.participantsListeners) {
+      listener(snapshot);
+    }
+  }
+
+  private emitConnection(status: LiveKitConnectionStatus): void {
+    for (const listener of this.connectionListeners) {
+      listener(status);
+    }
+  }
+}
+
+export const liveKitGroupEngine = new LiveKitGroupEngine();
