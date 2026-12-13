@@ -9,7 +9,8 @@ import {
   mockCallLogs,
   thuHa,
 } from '@/mocks';
-import { callService } from '@/services/call';
+import { callService, isRealCallBackendActive } from '@/services/call';
+import type { LiveKitParticipantSnapshot } from '@/services/livekit-group-engine';
 import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors } from '@/theme';
 import type { CallKind, CallLog, User } from '@/types';
@@ -180,6 +181,8 @@ interface CallStoreState {
     selfUser?: User;
   }) => void;
   setRemoteMediaState: (audio: boolean, video: boolean) => void;
+  markOutgoingAccepted: (callId: string) => ActiveMediaPhase | null;
+  syncLiveKitParticipants: (snapshots: LiveKitParticipantSnapshot[]) => void;
   handleRemoteCallEnded: (callId: string, reason: string) => Promise<boolean>;
   handleSessionReplaced: () => Promise<boolean>;
 }
@@ -399,7 +402,7 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     const title = input.title ?? (isGroup ? 'Nhóm Dự án Q4' : peer.displayName);
 
     await webRtcEngine.dispose();
-    const active = await callService.startCall(conversationId, kind);
+    const active = await callService.startCall(conversationId, kind, { isGroup });
 
     set({
       phase: 'outgoing',
@@ -409,12 +412,16 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       title,
       peer,
       isGroup,
+      isCaller: true,
+      endReason: null,
       kind,
       participants: isGroup
         ? buildGroupParticipants(DEFAULT_GROUP_MEMBERS, selfUser)
         : buildDirectParticipants(peer, selfUser, kind === 'video'),
       micEnabled: true,
       cameraEnabled: kind === 'video',
+      remoteMicEnabled: true,
+      remoteCameraEnabled: kind === 'video',
       speakerOn: kind === 'video',
       isOnHold: false,
       isScreenSharing: false,
@@ -467,9 +474,12 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     const settings = useSettingsStore.getState().settings;
 
     await webRtcEngine.dispose();
-    const active = await callService.startCall(conversationId, 'video');
+    const active = await callService.startCall(conversationId, 'video', { isGroup: true });
     webRtcEngine.setTransportKind('sfu');
-    const mediaResult = await webRtcEngine.startSession('video', settings, get().cameraFacing);
+    const useRealBackend = isRealCallBackendActive();
+    const mediaResult = useRealBackend
+      ? ({ ok: true, mode: 'signaling' } as const)
+      : await webRtcEngine.startSession('video', settings, get().cameraFacing);
 
     set({
       phase: 'group',
@@ -479,9 +489,11 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       title,
       peer: members[0] ?? DEFAULT_PEER,
       isGroup: true,
+      isCaller: true,
+      endReason: null,
       kind: 'video',
       engineMode: mediaResult.ok ? mediaResult.mode : 'mock',
-      participants: buildGroupParticipants(members, selfUser),
+      participants: useRealBackend ? get().participants : buildGroupParticipants(members, selfUser),
       micEnabled: true,
       cameraEnabled: true,
       speakerOn: true,
@@ -541,10 +553,18 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
   acceptIncomingCall: async (mode) => {
     const state = get();
     const settings = useSettingsStore.getState().settings;
-    await callService.acceptCall(state.callId);
+    const useRealBackend = isRealCallBackendActive();
 
-    webRtcEngine.setTransportKind('p2p');
-    const mediaResult = await webRtcEngine.startSession(mode, settings, state.cameraFacing);
+    await callService.acceptCall(state.callId, {
+      isGroup: state.isGroup,
+      kind: mode,
+      conversationId: state.conversationId,
+    });
+
+    webRtcEngine.setTransportKind(state.isGroup ? 'sfu' : 'p2p');
+    const mediaResult = useRealBackend
+      ? ({ ok: true, mode: 'signaling' } as const)
+      : await webRtcEngine.startSession(mode, settings, state.cameraFacing);
 
     if (!mediaResult.ok && mediaResult.reason === 'permission-denied') {
       set({
@@ -554,9 +574,10 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       return;
     }
 
+    const nextPhase: ActiveMediaPhase = state.isGroup ? 'group' : mode;
     set({
-      phase: mode,
-      previousActivePhase: mode,
+      phase: nextPhase,
+      previousActivePhase: nextPhase,
       kind: mode,
       cameraEnabled: mode === 'video',
       speakerOn: true,
@@ -569,7 +590,7 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
 
   declineIncomingCall: async () => {
     const state = get();
-    await callService.declineCall(state.callId);
+    await callService.declineCall(state.callId, { isGroup: state.isGroup });
     await webRtcEngine.dispose();
     const history = await callService.getCallHistory();
     set({
@@ -1055,6 +1076,50 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
         p.isSelf ? p : { ...p, micEnabled: audio, cameraEnabled: video },
       ),
     }));
+  },
+
+  markOutgoingAccepted: (callId) => {
+    const state = get();
+    if (state.phase !== 'outgoing' || state.callId !== callId) {
+      return null;
+    }
+    const nextPhase: ActiveMediaPhase = state.isGroup
+      ? 'group'
+      : state.kind === 'video'
+        ? 'video'
+        : 'voice';
+    set({
+      phase: nextPhase,
+      previousActivePhase: nextPhase,
+      engineMode: 'signaling',
+      durationSec: 1,
+      streamVersion: state.streamVersion + 1,
+    });
+    return nextPhase;
+  },
+
+  syncLiveKitParticipants: (snapshots) => {
+    set((state) => {
+      const nextParticipants: CallParticipant[] = snapshots.map((item, index) => ({
+        user: {
+          id: item.identity,
+          username: item.identity,
+          displayName: item.name,
+          avatarColor: item.isSelf ? colors.lime : colors.sky,
+          isOnline: true,
+        },
+        isSelf: item.isSelf,
+        isSpeaking: item.isSpeaking,
+        micEnabled: item.micEnabled,
+        cameraEnabled: item.cameraEnabled,
+        tileBg: tileColorForIndex(index),
+        videoStream: item.videoStream,
+      }));
+      return {
+        participants: nextParticipants,
+        streamVersion: state.streamVersion + 1,
+      };
+    });
   },
 
   handleRemoteCallEnded: async (callId, reason) => {

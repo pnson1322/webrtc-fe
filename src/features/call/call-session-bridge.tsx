@@ -10,6 +10,7 @@ import {
   type BackendUserSummaryDto,
 } from '@/services/calls-api';
 import { CallSocketError, callsSocketClient } from '@/services/calls-socket';
+import { liveKitGroupEngine } from '@/services/livekit-group-engine';
 import { colors } from '@/theme';
 import type { User } from '@/types';
 
@@ -97,6 +98,33 @@ export function CallSessionBridge() {
         selfUser: user ?? undefined,
       });
       router.push('/call/incoming');
+    });
+
+    const unsubAccepted = callsSocketClient.onCallAccepted((event) => {
+      const nextPhase = useCallStore.getState().markOutgoingAccepted(event.callId);
+      if (nextPhase === 'video') router.replace('/call/video');
+      else if (nextPhase === 'voice') router.replace('/call/voice');
+      else if (nextPhase === 'group') router.replace('/call/group');
+    });
+
+    const unsubLiveKitParticipants = liveKitGroupEngine.onParticipantsChange((snapshots) => {
+      const store = useCallStore.getState();
+      if (store.isGroup && (store.phase === 'group' || store.phase === 'reconnecting')) {
+        store.syncLiveKitParticipants(snapshots);
+      }
+    });
+
+    const unsubLiveKitConnection = liveKitGroupEngine.onConnectionChange((connStatus) => {
+      const store = useCallStore.getState();
+      if (!store.isGroup) return;
+      if (connStatus === 'reconnecting' && store.phase === 'group') {
+        store.triggerReconnect();
+        router.replace('/call/reconnecting');
+      } else if (connStatus === 'connected' && store.phase === 'reconnecting') {
+        void store.completeReconnect().then(() => {
+          router.replace('/call/group');
+        });
+      }
     });
 
     const unsubCallEnded = callsSocketClient.onCallEnded((event) => {
@@ -208,6 +236,9 @@ export function CallSessionBridge() {
       cancelled = true;
       unsubIncoming();
       unsubGroupStarted();
+      unsubAccepted();
+      unsubLiveKitParticipants();
+      unsubLiveKitConnection();
       unsubCallEnded();
       unsubGroupEnded();
       unsubMediaState();

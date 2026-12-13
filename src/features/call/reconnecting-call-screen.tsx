@@ -14,6 +14,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar, Card } from '@/components/ui';
+import { isRealCallBackendActive } from '@/services/call';
 import { colors, fontFamily, radius } from '@/theme';
 
 import { CallControlBar, CallTopBar } from './components';
@@ -42,6 +43,7 @@ export function ReconnectingCallScreen() {
   const downgradeToVoice = useCallStore((s) => s.downgradeToVoice);
   const completeReconnect = useCallStore((s) => s.completeReconnect);
   const endCurrentCall = useCallStore((s) => s.endCurrentCall);
+  const isRealBackend = isRealCallBackendActive();
 
   const rotation = useSharedValue(0);
   useEffect(() => {
@@ -119,8 +121,12 @@ export function ReconnectingCallScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Hoàn tất kết nối lại"
-          onPress={() => void handleCompleteReconnect()}
-          style={({ pressed }) => [styles.cardPressable, pressed && styles.pressed]}
+          disabled={isRealBackend}
+          onPress={isRealBackend ? undefined : () => void handleCompleteReconnect()}
+          style={({ pressed }) => [
+            styles.cardPressable,
+            !isRealBackend && pressed && styles.pressed,
+          ]}
         >
           <Card style={styles.reconnectCard}>
             <View style={styles.spinnerCircle}>

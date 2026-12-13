@@ -19,6 +19,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { isRealCallBackendActive } from '@/services/call';
 import { colors, fontFamily, radius } from '@/theme';
 
 import {
@@ -48,6 +49,7 @@ export function OutgoingCallScreen() {
   const connectOutgoingCall = useCallStore((s) => s.connectOutgoingCall);
   const endCurrentCall = useCallStore((s) => s.endCurrentCall);
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
+  const isRealBackend = isRealCallBackendActive();
 
   const dotOpacity = useSharedValue(1);
   useEffect(() => {
@@ -104,7 +106,7 @@ export function OutgoingCallScreen() {
         name={title}
         color={peer.avatarColor || colors.sky}
         accessibilityLabel={`Kết nối cuộc gọi với ${title}`}
-        onPress={() => void handleConnect()}
+        onPress={isRealBackend ? undefined : () => void handleConnect()}
       />
 
       <View style={styles.gap24} />
@@ -117,7 +119,9 @@ export function OutgoingCallScreen() {
         <Text style={styles.statusText}>Đang đổ chuông…</Text>
       </View>
 
-      <Text style={styles.hintText}>Chạm vào ảnh đại diện để mô phỏng đầu kia nghe máy</Text>
+      {isRealBackend ? null : (
+        <Text style={styles.hintText}>Chạm vào ảnh đại diện để mô phỏng đầu kia nghe máy</Text>
+      )}
 
       <View style={styles.spacer} />
 

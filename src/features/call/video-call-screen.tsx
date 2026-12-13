@@ -26,6 +26,7 @@ export function VideoCallScreen() {
   const metrics = useCallStore((s) => s.metrics);
   const micEnabled = useCallStore((s) => s.micEnabled);
   const cameraEnabled = useCallStore((s) => s.cameraEnabled);
+  const remoteCameraEnabled = useCallStore((s) => s.remoteCameraEnabled);
   const cameraFacing = useCallStore((s) => s.cameraFacing);
   const isScreenSharing = useCallStore((s) => s.isScreenSharing);
   const streamVersion = useCallStore((s) => s.streamVersion);
@@ -63,7 +64,7 @@ export function VideoCallScreen() {
       <CallVideoSurface
         stream={remoteStream}
         streamVersion={streamVersion}
-        videoEnabled={Boolean(remoteStream) && cameraEnabled}
+        videoEnabled={Boolean(remoteStream) && remoteCameraEnabled}
         name={title}
         avatarColor={peer.avatarColor || colors.sky}
         avatarSize={130}

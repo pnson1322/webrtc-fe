@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { isRealCallBackendActive } from '@/services/call';
 import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius } from '@/theme';
 
@@ -42,8 +43,11 @@ export function GroupCallScreen() {
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
 
   const localStream = webRtcEngine.getLocalStream();
+  const isRealBackend = isRealCallBackendActive();
 
   async function handleToggleScreenShare() {
+    // LiveKit group call tokens only grant camera and microphone publishing.
+    if (isRealBackend) return;
     const ok = await startScreenShare();
     if (ok) {
       router.replace('/call/screen-share');
@@ -120,9 +124,13 @@ export function GroupCallScreen() {
                 ]}
               >
                 <CallVideoSurface
-                  stream={participant.isSelf ? localStream : null}
+                  stream={participant.isSelf ? (participant.videoStream ?? localStream) : (participant.videoStream ?? null)}
                   streamVersion={streamVersion}
-                  videoEnabled={Boolean(participant.isSelf && cameraEnabled)}
+                  videoEnabled={
+                    participant.isSelf
+                      ? Boolean(cameraEnabled)
+                      : Boolean(participant.videoStream && participant.cameraEnabled)
+                  }
                   name={participant.isSelf ? 'Bạn' : participant.user.displayName}
                   shortLabel={participant.isSelf ? 'B' : undefined}
                   avatarColor={participant.user.avatarColor || colors.sky}

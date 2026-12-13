@@ -30,6 +30,7 @@ export function IncomingCallScreen() {
   const title = useCallStore((s) => s.title);
   const peer = useCallStore((s) => s.peer);
   const kind = useCallStore((s) => s.kind);
+  const isGroup = useCallStore((s) => s.isGroup);
   const conversationId = useCallStore((s) => s.conversationId);
   const reminderNotice = useCallStore((s) => s.reminderNotice);
   const permissionModalVisible = useCallStore((s) => s.permissionModalVisible);
@@ -56,10 +57,28 @@ export function IncomingCallScreen() {
     transform: [{ scale: glowScale.value }],
   }));
 
+  // Per backend rules, incoming 1:1 and group calls ring for 30 seconds before timing out.
+  useEffect(() => {
+    const timeoutId = setTimeout(() => {
+      const current = useCallStore.getState();
+      if (current.phase === 'incoming') {
+        void declineIncomingCall().then(() => router.dismissTo('/chats'));
+      }
+    }, 30_000);
+    return () => {
+      clearTimeout(timeoutId);
+    };
+  }, [declineIncomingCall]);
+
   async function handleAccept(mode: 'video' | 'voice') {
     await acceptIncomingCall(mode);
-    if (!useCallStore.getState().permissionModalVisible) {
-      router.replace(mode === 'video' ? '/call/video' : '/call/voice');
+    const state = useCallStore.getState();
+    if (!state.permissionModalVisible) {
+      if (isGroup || state.phase === 'group') {
+        router.replace('/call/group');
+      } else {
+        router.replace(mode === 'video' ? '/call/video' : '/call/voice');
+      }
     }
   }
 
