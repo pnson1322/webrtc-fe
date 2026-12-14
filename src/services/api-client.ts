@@ -1,9 +1,11 @@
+import { Platform } from 'react-native';
+
 import { env } from '@/config/env';
 
 /** Injects a transport without changing the request contract used by services. */
 export type ApiAdapter = (path: string, init: RequestInit) => Promise<Response>;
 
-interface RequestOptions extends RequestInit {
+export interface RequestOptions extends RequestInit {
   token?: string;
   json?: object;
 }
@@ -22,6 +24,9 @@ export class ApiError extends Error {
 function createFetchAdapter(baseUrl: string): ApiAdapter {
   return async (path, init) => {
     if (!baseUrl) throw new Error('API_URL chưa được cấu hình.');
+    if (__DEV__ && Platform.OS === 'web' && env.webApiProxy && path.startsWith('/api/')) {
+      return fetch(path, init);
+    }
     const base = new URL(baseUrl);
     if (
       !['https:', 'http:'].includes(base.protocol) ||

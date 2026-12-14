@@ -23,11 +23,11 @@ Expo tạo kiểu route trong `.expo/types/` khi khởi động. Chạy lại Ex
 
 Sao chép `.env.example` sang `.env`, đặt `EXPO_PUBLIC_API_URL` bằng địa chỉ gốc của backend và khởi động lại Expo. Ví dụ, với endpoint `https://api.example.com/api/auth/sign-in`, hãy đặt `EXPO_PUBLIC_API_URL=https://api.example.com`. Các đường dẫn trong code đã có tiền tố `/api`. Khi chạy web, backend cần cho phép origin của Expo qua CORS. Khi chạy trên thiết bị, dùng địa chỉ mà thiết bị có thể truy cập.
 
-Expo đưa `EXPO_PUBLIC_API_URL` vào bundle web và native. `app.config.ts` cũng ghi URL vào `extra` và nhận `API_URL` cũ làm giá trị dự phòng. `SIGNALING_URL` và `TURN_URL` vẫn được đọc qua `extra`. Giữ bí mật và token phía máy chủ ngoài các biến cấu hình được đóng gói vào ứng dụng. Khi URL API trống, app chạy chế độ mock.
+Expo đưa `EXPO_PUBLIC_API_URL` vào bundle web và native. `app.config.ts` cũng ghi URL vào `extra` và nhận `API_URL` cũ làm giá trị dự phòng. `SIGNALING_URL` và `TURN_URL` vẫn được đọc qua `extra`. Giữ bí mật và token phía máy chủ ngoài các biến cấu hình được đóng gói vào ứng dụng. Khi URL API trống, app chạy chế độ mock. Để test với backend hiện tại trên Expo web localhost, dùng `EXPO_PUBLIC_API_URL=https://webrtc.nguyenhuy.id.vn` và `EXPO_PUBLIC_WEB_API_PROXY=1`.
 
 Chế độ API dùng đăng nhập email, đăng ký, xác minh và gửi lại mã email, lấy và cập nhật hồ sơ, refresh và đăng xuất. `auth-api.ts` khai báo hợp đồng từng endpoint. `api-auth-service.ts` quản lý phiên, lưu token mới sau khi refresh và thử lại một lần với request hồ sơ bị 401. Native giữ phiên API bằng SecureStore. Web chỉ giữ token API trong bộ nhớ nên cần đăng nhập lại sau khi tải lại trang.
 
-Xem [bảng đối chiếu API theo từng màn Module 1](docs/module-1-api.md) để biết các nhánh prototype còn chờ backend.
+Xem [checklist test manual và bảng API còn thiếu](docs/module-1-api.md).
 
 ## Thử luồng mock
 

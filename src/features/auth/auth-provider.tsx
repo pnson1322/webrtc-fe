@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type PropsWithChildren } from 'react';
 
+import { subscribeToApiSessionEnd } from '@/services/api-auth-service';
 import { authService, isApiAuthEnabled } from '@/services/auth';
 import {
   SessionExpiredError,
@@ -41,6 +42,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
+    const unsubscribe = isApiAuthEnabled
+      ? subscribeToApiSessionEnd(() => {
+          setSession(null);
+          setChallenge(null);
+        })
+      : undefined;
     async function restoreSession() {
       try {
         const restored = await authService.restoreSession();
@@ -54,6 +61,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     void restoreSession();
     return () => {
       active = false;
+      unsubscribe?.();
     };
   }, []);
 
@@ -67,15 +75,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
   async function beginChallenge(request: Promise<AuthChallenge>) {
     const nextChallenge = await request;
     setChallenge(nextChallenge);
-  }
-
-  async function updateSession(request: Promise<Session>) {
-    try {
-      setSession(await request);
-    } catch (error) {
-      if (error instanceof SessionExpiredError) setSession(null);
-      else throw error;
-    }
   }
 
   const value: AuthContextValue = {
@@ -117,11 +116,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
     },
     async completeProfile(profile) {
       if (!session) throw new SessionExpiredError();
-      await updateSession(authService.completeProfile(session, profile));
+      setSession(await authService.completeProfile(session, profile));
     },
     async completePermissions() {
       if (!session?.hasProfile) throw new Error('Hãy thiết lập hồ sơ trước.');
-      await updateSession(authService.completePermissions(session));
+      setSession(await authService.completePermissions(session));
     },
     async logout() {
       await authService.logout();

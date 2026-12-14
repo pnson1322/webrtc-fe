@@ -13,6 +13,45 @@ import {
 } from './auth-contract';
 import { apiSessionStorage } from './session-storage';
 
+export interface ApiAccess {
+  readonly generation: number;
+  readonly revision: number;
+  readonly accessToken: string;
+}
+
+let generation = 0;
+let revision = 0;
+let sessionTasks = Promise.resolve();
+const sessionEndListeners = new Set<() => void>();
+
+export function subscribeToApiSessionEnd(listener: () => void) {
+  sessionEndListeners.add(listener);
+  return () => {
+    sessionEndListeners.delete(listener);
+  };
+}
+
+function advanceSession() {
+  generation += 1;
+  for (const listener of sessionEndListeners) {
+    try {
+      listener();
+    } catch {
+      console.warn('Không hoàn tất được một thao tác dọn dẹp phiên.');
+    }
+  }
+}
+
+// Keep token rotation and storage writes in order without serializing protected requests.
+function runSessionTask<T>(task: () => Promise<T>): Promise<T> {
+  const result = sessionTasks.then(task);
+  sessionTasks = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 function toUser(profile: ApiUserProfile): User {
   return {
     id: profile.id,
@@ -43,67 +82,103 @@ async function saveSession(session: ApiSession): Promise<ApiSession> {
   return session;
 }
 
-// Session mutations run in order because a successful refresh invalidates the previous token.
-let sessionTasks = Promise.resolve();
-function runSessionTask<T>(task: () => Promise<T>): Promise<T> {
-  const result = sessionTasks.then(task);
-  sessionTasks = result.then(
-    () => undefined,
-    () => undefined,
-  );
-  return result;
-}
-
-function unauthorized(error: unknown) {
-  return error instanceof ApiError && error.status === 401;
-}
-
-async function expireSession(): Promise<never> {
+async function clearSession() {
   await apiSessionStorage.clear();
-  throw new SessionExpiredError();
+  advanceSession();
 }
 
-async function withAccessToken<T>(
-  session: ApiSession,
-  request: (token: string) => Promise<T>,
-): Promise<{ session: ApiSession; data: T }> {
-  try {
-    return { session, data: await request(session.accessToken) };
-  } catch (error) {
-    if (!unauthorized(error)) throw error;
-  }
-
-  let tokens: AuthTokens;
-  try {
-    tokens = await authApi.refresh(session.refreshToken);
-  } catch (error) {
-    if (unauthorized(error)) return expireSession();
-    throw error;
-  }
-  const renewed = await saveSession({ ...session, ...tokens });
-  try {
-    return { session: renewed, data: await request(renewed.accessToken) };
-  } catch (error) {
-    if (unauthorized(error)) return expireSession();
-    throw error;
-  }
-}
-
-async function requireSession(expected: Session): Promise<ApiSession> {
+async function requireSession(expectedGeneration = generation, expectedUser?: Session) {
   const current = await getSession();
-  if (!current || !('accessToken' in expected) || current.user.id !== expected.user.id) {
+  if (
+    !current ||
+    expectedGeneration !== generation ||
+    (expectedUser && (!('accessToken' in expectedUser) || expectedUser.user.id !== current.user.id))
+  ) {
     throw new SessionExpiredError();
   }
   return current;
 }
 
+function toAccess(session: ApiSession): ApiAccess {
+  return { generation, revision, accessToken: session.accessToken };
+}
+
+export function getApiAccess(expectedGeneration?: number): Promise<ApiAccess> {
+  return runSessionTask(async () => toAccess(await requireSession(expectedGeneration)));
+}
+
+function isUnauthorized(error: unknown) {
+  return error instanceof ApiError && error.status === 401;
+}
+
+export function refreshApiAccess(rejected: ApiAccess): Promise<ApiAccess> {
+  return runSessionTask(async () => {
+    const current = await requireSession(rejected.generation);
+    if (rejected.revision !== revision) return toAccess(current);
+    try {
+      const tokens = await authApi.refresh(current.refreshToken);
+      const renewed = await saveSession({ ...current, ...tokens });
+      revision += 1;
+      return toAccess(renewed);
+    } catch (error) {
+      if (!isUnauthorized(error)) throw error;
+      await clearSession();
+      throw new SessionExpiredError();
+    }
+  });
+}
+
+async function invalidateIfCurrent(rejected: ApiAccess) {
+  await runSessionTask(async () => {
+    if (rejected.generation === generation && rejected.revision === revision) await clearSession();
+  });
+}
+
+export async function withApiAccess<T>(
+  request: (token: string) => Promise<T>,
+  expectedUser?: Session,
+): Promise<{ data: T; access: ApiAccess }> {
+  let access = await runSessionTask(async () =>
+    toAccess(await requireSession(undefined, expectedUser)),
+  );
+  let data: T;
+  try {
+    data = await request(access.accessToken);
+  } catch (error) {
+    if (!isUnauthorized(error)) throw error;
+    access = await refreshApiAccess(access);
+    try {
+      data = await request(access.accessToken);
+    } catch (retryError) {
+      if (!isUnauthorized(retryError)) throw retryError;
+      await invalidateIfCurrent(access);
+      throw new SessionExpiredError();
+    }
+  }
+  if (access.generation !== generation) throw new SessionExpiredError();
+  return { data, access };
+}
+
 async function createSession(tokens: AuthTokens, hasProfile: boolean): Promise<ApiSession> {
   const profile = await authApi.getProfile(tokens.accessToken);
-  return saveSession({
+  const session = await saveSession({
     ...tokens,
     user: toUser(profile),
     hasProfile,
     hasCompletedPermissions: false,
+  });
+  advanceSession();
+  return session;
+}
+
+function saveProfile(access: ApiAccess, profile: ApiUserProfile, completed = false) {
+  return runSessionTask(async () => {
+    const current = await requireSession(access.generation);
+    return saveSession({
+      ...current,
+      user: toUser(profile),
+      hasProfile: current.hasProfile || completed,
+    });
   });
 }
 
@@ -147,41 +222,42 @@ export const apiAuthService: AuthService = {
   async resetPassword() {
     throw new Error('Máy chủ chưa hỗ trợ đặt lại mật khẩu.');
   },
-  completeProfile: (expected, profile) =>
-    runSessionTask(async () => {
-      const current = await requireSession(expected);
-      if (!profile) return saveSession({ ...current, hasProfile: true });
-      const { displayName, username } = profile;
-      const { session, data } = await withAccessToken(current, (token) =>
-        authApi.updateProfile(token, { displayName, username }),
-      );
-      return saveSession({ ...session, user: toUser(data), hasProfile: true });
-    }),
+  async completeProfile(expected, profile) {
+    if (!profile) {
+      return runSessionTask(async () => {
+        const current = await requireSession(undefined, expected);
+        return saveSession({ ...current, hasProfile: true });
+      });
+    }
+    const { displayName, username } = profile;
+    const { access, data } = await withApiAccess(
+      (token) => authApi.updateProfile(token, { displayName, username }),
+      expected,
+    );
+    return saveProfile(access, data, true);
+  },
   completePermissions: (expected) =>
     runSessionTask(async () => {
-      const session = await requireSession(expected);
+      const session = await requireSession(undefined, expected);
       return saveSession({ ...session, hasCompletedPermissions: true });
     }),
   logout: () =>
     runSessionTask(async () => {
       const session = await getSession();
       if (session) await authApi.signOut(session.refreshToken);
-      await apiSessionStorage.clear();
+      await clearSession();
     }),
   getSession,
-  restoreSession: () =>
-    runSessionTask(async () => {
-      const current = await getSession();
-      if (!current) return null;
-      try {
-        const { session, data } = await withAccessToken(current, authApi.getProfile);
-        return saveSession({ ...session, user: toUser(data) });
-      } catch (error) {
-        if (error instanceof SessionExpiredError) return null;
-        if (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)) {
-          return getSession();
-        }
-        throw error;
+  async restoreSession() {
+    try {
+      const { access, data } = await withApiAccess(authApi.getProfile);
+      return saveProfile(access, data);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) return null;
+      if (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)) {
+        return getSession();
       }
-    }),
+      throw error;
+    }
+  },
 };
