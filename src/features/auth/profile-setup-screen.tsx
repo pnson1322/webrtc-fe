@@ -117,7 +117,10 @@ export function ProfileSetupScreen() {
           label="Họ và tên"
           placeholder="Nguyễn Văn A"
           value={displayName}
-          onChangeText={setDisplayName}
+          onChangeText={(value) => {
+            setDisplayName(value);
+            action.clearError();
+          }}
           maxLength={50}
           autoComplete="name"
           editable={!busy}
@@ -126,7 +129,10 @@ export function ProfileSetupScreen() {
           label="Tên người dùng"
           placeholder="@ten_cua_ban"
           value={username}
-          onChangeText={setUsername}
+          onChangeText={(value) => {
+            setUsername(value);
+            action.clearError();
+          }}
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete="username"
@@ -141,7 +147,10 @@ export function ProfileSetupScreen() {
           label="Giới thiệu ngắn (tùy chọn)"
           placeholder="Một dòng về bạn"
           value={bio}
-          onChangeText={setBio}
+          onChangeText={(value) => {
+            setBio(value);
+            action.clearError();
+          }}
           maxLength={160}
           editable={!busy}
         />

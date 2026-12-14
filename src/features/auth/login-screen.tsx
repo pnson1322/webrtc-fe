@@ -33,7 +33,7 @@ const outerRing = require('@/assets/login/outer-ring.svg');
 export function LoginScreen() {
   const insets = useSafeAreaInsets();
   const { isApiMode, login, loginWithGoogle } = useAuth();
-  const { busy, error, run } = useAuthAction();
+  const { busy, error, clearError, run } = useAuthAction();
   const [method, setMethod] = useState<ContactMethod>('email');
   const [contacts, setContacts] = useState({ email: '', phone: '' });
   const [password, setPassword] = useState('');
@@ -47,6 +47,8 @@ export function LoginScreen() {
     : password.length < 8 && 'Mật khẩu cần ít nhất 8 ký tự.';
 
   function handleLogin() {
+    if (busy) return;
+    clearError();
     setSubmission('credentials');
     setSubmitted(true);
     if (!contact || passwordIssue || (isApiMode && !email)) return;
@@ -57,6 +59,18 @@ export function LoginScreen() {
         router.push('/otp');
       }
     });
+  }
+
+  function handleGoogle() {
+    setSubmission('google');
+    setSubmitted(false);
+    void run(
+      async () => {
+        await loginWithGoogle();
+        router.push('/otp');
+      },
+      { autoDismissError: isApiMode },
+    );
   }
 
   return (
@@ -99,6 +113,7 @@ export function LoginScreen() {
           onChange={(value) => {
             setMethod(value);
             setSubmitted(false);
+            clearError();
           }}
         />
         <View style={styles.form}>
@@ -110,7 +125,10 @@ export function LoginScreen() {
             onSubmitEditing={() => passwordInput.current?.focus()}
             editable={!busy}
             value={contacts[method]}
-            onChangeText={(value) => setContacts((previous) => ({ ...previous, [method]: value }))}
+            onChangeText={(value) => {
+              setContacts((previous) => ({ ...previous, [method]: value }));
+              clearError();
+            }}
             helperText={
               isApiMode && !email ? 'Máy chủ hiện hỗ trợ đăng nhập bằng email.' : undefined
             }
@@ -132,7 +150,10 @@ export function LoginScreen() {
             onSubmitEditing={handleLogin}
             editable={!busy}
             value={password}
-            onChangeText={setPassword}
+            onChangeText={(value) => {
+              setPassword(value);
+              clearError();
+            }}
             error={submitted && passwordIssue ? passwordIssue : undefined}
           />
           <Link href="/forgot-password" asChild>
@@ -140,7 +161,7 @@ export function LoginScreen() {
               <Text style={styles.linkText}>Quên mật khẩu?</Text>
             </Pressable>
           </Link>
-          <AuthError message={error} />
+          <AuthError message={submission === 'credentials' ? error : undefined} />
         </View>
         <View style={styles.actions}>
           <Button
@@ -159,15 +180,9 @@ export function LoginScreen() {
             variant="secondary"
             disabled={busy}
             loading={busy && submission === 'google'}
-            onPress={() => {
-              setSubmission('google');
-              setSubmitted(false);
-              void run(async () => {
-                await loginWithGoogle();
-                router.push('/otp');
-              });
-            }}
+            onPress={handleGoogle}
           />
+          <AuthError message={submission === 'google' ? error : undefined} />
         </View>
         <View style={styles.footer}>
           <AuthFootnote

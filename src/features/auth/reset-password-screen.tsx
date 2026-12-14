@@ -56,7 +56,10 @@ export function ResetPasswordScreen() {
           <OtpInput
             label="Mã xác nhận"
             value={code}
-            onChange={setCode}
+            onChange={(value) => {
+              setCode(value);
+              action.clearError();
+            }}
             disabled={action.busy}
             compact
           />
@@ -66,7 +69,10 @@ export function ResetPasswordScreen() {
             label="Mật khẩu mới"
             placeholder="Nhập mật khẩu mới"
             value={password}
-            onChangeText={setPassword}
+            onChangeText={(value) => {
+              setPassword(value);
+              action.clearError();
+            }}
             editable={!action.busy}
             secureTextEntry
             autoComplete="new-password"

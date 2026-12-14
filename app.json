@@ -7,6 +7,7 @@
     "icon": "./assets/images/icon.png",
     "scheme": "webrtcfe",
     "userInterfaceStyle": "dark",
+    "backgroundColor": "#0B0C10",
     "ios": {
       "icon": "./assets/expo.icon"
     },

@@ -1,11 +1,5 @@
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 import { getCameraPermissionsAsync, requestCameraPermissionsAsync } from 'expo-image-picker';
-import {
-  AndroidImportance,
-  getPermissionsAsync,
-  requestPermissionsAsync,
-  setNotificationChannelAsync,
-} from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import type {
@@ -23,7 +17,7 @@ export async function readDevicePermissions(): Promise<DevicePermissions> {
   const [camera, microphone, notifications] = await Promise.all([
     getCameraPermissionsAsync(),
     getRecordingPermissionsAsync(),
-    getPermissionsAsync(),
+    import('expo-notifications').then(({ getPermissionsAsync }) => getPermissionsAsync()),
   ]);
   return {
     camera: state(camera),
@@ -38,6 +32,8 @@ export async function askDevicePermission(
   if (permission === 'camera') return state(await requestCameraPermissionsAsync());
   if (permission === 'microphone') return state(await requestRecordingPermissionsAsync());
 
+  const { AndroidImportance, requestPermissionsAsync, setNotificationChannelAsync } =
+    await import('expo-notifications');
   if (Platform.OS === 'android') {
     await setNotificationChannelAsync('default', {
       name: 'Thông báo',

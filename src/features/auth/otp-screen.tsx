@@ -12,6 +12,7 @@ import { AuthBackButton } from './auth-navigation';
 import { useAuth } from './auth-provider';
 import { OtpInput } from './otp-input';
 import { useAuthAction } from './use-auth-action';
+import { useAuthMessage } from './use-auth-message';
 
 const shield = require('@/assets/auth/otp-shield.svg');
 const resendDelay = 45;
@@ -28,7 +29,7 @@ export function OtpScreen() {
   const verify = useAuthAction();
   const resend = useAuthAction();
   const [code, setCode] = useState('');
-  const [notice, setNotice] = useState('');
+  const notice = useAuthMessage();
   const [deadline, setDeadline] = useState(() => {
     const sentAt = challenge?.purpose === 'verify-email' ? challenge.sentAt : Date.now();
     return sentAt ? sentAt + resendDelay * 1000 : 0;
@@ -57,18 +58,23 @@ export function OtpScreen() {
 
   function verifyCode() {
     if (code.length !== 6 || working) return;
+    notice.clear();
+    resend.clearError();
     void verify.run(() => verifyOtp(code));
   }
 
   function resendCode() {
     if (remaining > 0 || working) return;
     void resend.run(async () => {
-      setNotice('');
+      notice.clear();
       await resendVerification();
+      verify.clearError();
       const timestamp = Date.now();
       setNow(timestamp);
       setDeadline(timestamp + resendDelay * 1000);
-      setNotice(isApiMode ? 'Đã gửi lại mã xác minh.' : `Đã gửi lại mã demo ${DEMO_OTP}.`);
+      notice.show(isApiMode ? 'Đã gửi lại mã xác minh.' : `Đã gửi lại mã demo ${DEMO_OTP}.`, {
+        autoDismiss: true,
+      });
     });
   }
 
@@ -98,7 +104,10 @@ export function OtpScreen() {
       <OtpInput
         label="Mã OTP"
         value={code}
-        onChange={setCode}
+        onChange={(value) => {
+          setCode(value);
+          verify.clearError();
+        }}
         disabled={working}
         onSubmit={verifyCode}
       />
@@ -125,9 +134,9 @@ export function OtpScreen() {
           </Text>
         </Pressable>
       </View>
-      {notice ? (
+      {notice.message ? (
         <Text style={styles.notice} aria-live="polite">
-          {notice}
+          {notice.message}
         </Text>
       ) : null}
       <AuthError message={verify.error || resend.error} />
@@ -142,10 +151,11 @@ export function OtpScreen() {
           accessibilityRole="button"
           disabled={working}
           onPress={() =>
-            setNotice(
+            notice.show(
               isApiMode
                 ? 'Máy chủ hiện gửi mã xác minh qua email.'
                 : 'Đây là tùy chọn mô phỏng. Dùng mã demo để tiếp tục.',
+              { autoDismiss: true },
             )
           }
           style={styles.alternative}

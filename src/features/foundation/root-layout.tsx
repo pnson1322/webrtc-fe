@@ -7,13 +7,30 @@ import { useFonts } from 'expo-font';
 import { DarkTheme, Redirect, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import { AuthProvider, useAuth } from '@/features/auth/auth-provider';
 import { colors } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {
   // Fast Refresh or web can start after the native splash has disappeared.
+});
+void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => {
+  // The React root still paints the app background if the native window is unavailable.
+});
+
+const landingRoutes = {
+  loading: undefined,
+  'signed-out': '/login',
+  'profile-setup': '/profile-setup',
+  permissions: '/permissions',
+  ready: '/chats',
+} as const;
+
+const styles = StyleSheet.create({
+  background: { flex: 1, backgroundColor: colors.bg },
 });
 
 const theme = {
@@ -50,12 +67,12 @@ function AppStack() {
     <ThemeProvider value={theme}>
       <StatusBar style="light" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
-        <Stack.Screen name="index" />
-        <Stack.Protected guard={status !== 'ready'}>
-          <Stack.Screen name="(auth)" />
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+        <Stack.Protected guard={status !== 'ready'} redirectTo="/chats">
+          <Stack.Screen name="(auth)" options={{ animation: 'none' }} />
         </Stack.Protected>
-        <Stack.Protected guard={status === 'ready'}>
-          <Stack.Screen name="(tabs)" />
+        <Stack.Protected guard={status === 'ready'} redirectTo={landingRoutes[status]}>
+          <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
           <Stack.Screen name="chat/[id]/index" options={{ title: 'Khung chat' }} />
           <Stack.Screen name="chat/[id]/info" options={{ title: 'Thông tin hội thoại' }} />
           <Stack.Screen name="chat/new" options={{ title: 'Trò chuyện mới' }} />
@@ -73,24 +90,16 @@ function AppStack() {
 
 export function RootLayout() {
   return (
-    <AuthProvider>
-      <AppStack />
-    </AuthProvider>
+    <View style={styles.background}>
+      <AuthProvider>
+        <AppStack />
+      </AuthProvider>
+    </View>
   );
 }
 
 export function EntryScreen() {
   const { status } = useAuth();
-  switch (status) {
-    case 'loading':
-      return null;
-    case 'signed-out':
-      return <Redirect href="/login" />;
-    case 'profile-setup':
-      return <Redirect href="/profile-setup" />;
-    case 'permissions':
-      return <Redirect href="/permissions" />;
-    case 'ready':
-      return <Redirect href="/chats" />;
-  }
+  const destination = landingRoutes[status];
+  return <View style={styles.background}>{destination && <Redirect href={destination} />}</View>;
 }

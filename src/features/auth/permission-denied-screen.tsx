@@ -24,6 +24,7 @@ export function PermissionDeniedScreen() {
   const microphone = permission === 'microphone';
 
   function openSettings() {
+    action.clearError();
     if (!isApiMode) {
       setGuidance('Luồng demo. Quay lại để thử cấp quyền hoặc chọn Để sau.');
       return;
@@ -87,7 +88,11 @@ export function PermissionDeniedScreen() {
           variant="secondary"
           loading={action.busy}
           disabled={busy}
-          onPress={() => void action.run(completePermissions)}
+          onPress={() => {
+            setGuidance('');
+            settings.clearError();
+            void action.run(completePermissions);
+          }}
         />
       </AuthFooter>
     </AuthPage>

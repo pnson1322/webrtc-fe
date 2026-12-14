@@ -52,14 +52,20 @@ export function ForgotPasswordScreen() {
         <ContactMethodControl
           label="Nhận mã xác nhận qua"
           value={method}
-          onChange={setMethod}
+          onChange={(value) => {
+            setMethod(value);
+            action.clearError();
+          }}
           disabled={action.busy}
         />
         <ContactField
           key={method}
           method={method}
           value={contacts[method]}
-          onChangeText={(value) => setContacts((previous) => ({ ...previous, [method]: value }))}
+          onChangeText={(value) => {
+            setContacts((previous) => ({ ...previous, [method]: value }));
+            action.clearError();
+          }}
           editable={!action.busy}
           onSubmitEditing={sendCode}
           returnKeyType="send"
