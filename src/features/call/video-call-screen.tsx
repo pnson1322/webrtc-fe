@@ -69,7 +69,7 @@ export function VideoCallScreen() {
         avatarColor={peer.avatarColor || colors.sky}
         avatarSize={130}
         backgroundColor="#1E3245"
-        muted={false}
+        muted
         style={StyleSheet.absoluteFill}
       />
 

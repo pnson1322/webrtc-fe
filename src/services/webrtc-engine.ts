@@ -114,6 +114,16 @@ interface MinimalAudioContext {
   close: () => Promise<void>;
 }
 
+interface MinimalAudioElement {
+  srcObject: unknown;
+  autoplay: boolean;
+  muted: boolean;
+  style?: { display: string };
+  setAttribute?: (name: string, value: string) => void;
+  play?: () => Promise<void>;
+  remove?: () => void;
+}
+
 interface MediaDevicesLike {
   getUserMedia: (constraints: unknown) => Promise<MinimalMediaStream>;
   getDisplayMedia?: (constraints: unknown) => Promise<MinimalMediaStream>;
@@ -242,6 +252,7 @@ class WebRtcEngine {
   // Local loopback peer state (used only in demo/web-loopback mode)
   private senderPc: MinimalPeerConnection | null = null;
   private receiverPc: MinimalPeerConnection | null = null;
+  private remoteAudioEl: MinimalAudioElement | null = null;
 
   private audioContext: MinimalAudioContext | null = null;
   private analyser: MinimalAnalyser | null = null;
@@ -390,6 +401,7 @@ class WebRtcEngine {
       const incoming = event.streams?.[0];
       if (incoming) {
         this.remoteStream = incoming;
+        this.attachRemoteWebAudio(incoming);
         this.emitStreamChange();
         return;
       }
@@ -399,6 +411,7 @@ class WebRtcEngine {
         this.remoteStream = this.combineTracks(
           hasTrack ? existingTracks : [...existingTracks, event.track],
         );
+        this.attachRemoteWebAudio(this.remoteStream);
         this.emitStreamChange();
       }
     };
@@ -632,6 +645,9 @@ class WebRtcEngine {
 
   async setHold(onHold: boolean): Promise<void> {
     this.onHold = onHold;
+    if (this.remoteAudioEl) {
+      this.remoteAudioEl.muted = onHold;
+    }
     if (this.localStream) {
       for (const track of this.localStream.getAudioTracks()) {
         track.enabled = !onHold && this.micOn;
@@ -724,6 +740,7 @@ class WebRtcEngine {
       this.localStream = null;
     }
     this.remoteStream = null;
+    this.attachRemoteWebAudio(null);
     this.closePeersOnly();
     if (this.audioContext) {
       await this.audioContext.close().catch(() => {});
@@ -824,6 +841,7 @@ class WebRtcEngine {
       const incoming = event.streams?.[0];
       if (incoming) {
         this.remoteStream = incoming;
+        this.attachRemoteWebAudio(incoming);
         this.emitStreamChange();
       }
     };
@@ -992,6 +1010,32 @@ class WebRtcEngine {
       clearInterval(this.statsTimer);
       this.statsTimer = null;
     }
+  }
+
+  private attachRemoteWebAudio(stream: MinimalMediaStream | null): void {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+
+    if (!stream) {
+      if (this.remoteAudioEl) {
+        this.remoteAudioEl.srcObject = null;
+        this.remoteAudioEl.remove?.();
+        this.remoteAudioEl = null;
+      }
+      return;
+    }
+
+    if (!this.remoteAudioEl) {
+      const el = document.createElement('audio') as unknown as MinimalAudioElement;
+      el.autoplay = true;
+      el.setAttribute?.('playsinline', 'true');
+      if (el.style) el.style.display = 'none';
+      document.body?.appendChild(el as unknown as Node);
+      this.remoteAudioEl = el;
+    }
+
+    this.remoteAudioEl.muted = this.onHold;
+    this.remoteAudioEl.srcObject = stream;
+    void this.remoteAudioEl.play?.().catch(() => {});
   }
 
   private emitStreamChange(): void {

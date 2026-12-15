@@ -5,6 +5,8 @@ import {
   type LocalVideoTrack,
   type Participant,
   type RemoteParticipant,
+  type RemoteTrack,
+  type RemoteTrackPublication,
 } from 'livekit-client';
 import { Platform } from 'react-native';
 
@@ -106,6 +108,7 @@ function buildParticipantSnapshot(
 class LiveKitGroupEngine {
   private room: Room | null = null;
   private speakingIds = new Set<string>();
+  private remoteAudioElements = new Map<string, HTMLMediaElement>();
   private micEnabled = true;
   private cameraEnabled = true;
   private onHold = false;
@@ -176,6 +179,7 @@ class LiveKitGroupEngine {
     const active = this.room;
     this.room = null;
     this.speakingIds.clear();
+    this.clearRemoteAudioElements();
     if (active) {
       active.removeAllListeners();
       await active.disconnect().catch(() => {});
@@ -224,6 +228,9 @@ class LiveKitGroupEngine {
 
   async setHold(onHold: boolean): Promise<void> {
     this.onHold = onHold;
+    this.remoteAudioElements.forEach((el) => {
+      el.muted = onHold;
+    });
     if (!this.room) return;
     await this.room.localParticipant.setMicrophoneEnabled(!onHold && this.micEnabled);
     await this.room.localParticipant.setCameraEnabled(!onHold && this.cameraEnabled);
@@ -255,8 +262,22 @@ class LiveKitGroupEngine {
 
     room.on(RoomEvent.ParticipantConnected, syncParticipants);
     room.on(RoomEvent.ParticipantDisconnected, syncParticipants);
-    room.on(RoomEvent.TrackSubscribed, syncParticipants);
-    room.on(RoomEvent.TrackUnsubscribed, syncParticipants);
+    room.on(
+      RoomEvent.TrackSubscribed,
+      (track: RemoteTrack, publication: RemoteTrackPublication) => {
+        if (this.room !== room) return;
+        this.attachRemoteWebAudioTrack(track, publication.trackSid);
+        this.emitParticipants();
+      },
+    );
+    room.on(
+      RoomEvent.TrackUnsubscribed,
+      (track: RemoteTrack, publication: RemoteTrackPublication) => {
+        if (this.room !== room) return;
+        this.detachRemoteWebAudioTrack(track, publication.trackSid);
+        this.emitParticipants();
+      },
+    );
     room.on(RoomEvent.TrackMuted, syncParticipants);
     room.on(RoomEvent.TrackUnmuted, syncParticipants);
     room.on(RoomEvent.LocalTrackPublished, syncParticipants);
@@ -283,8 +304,41 @@ class LiveKitGroupEngine {
       if (this.room !== room) return;
       this.room = null;
       this.speakingIds.clear();
+      this.clearRemoteAudioElements();
       this.emitConnection('disconnected');
     });
+  }
+
+  private attachRemoteWebAudioTrack(track: RemoteTrack, trackSid: string): void {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    if (track.kind !== Track.Kind.Audio) return;
+
+    this.detachRemoteWebAudioTrack(track, trackSid);
+    const el = track.attach();
+    el.autoplay = true;
+    el.muted = this.onHold;
+    el.style.display = 'none';
+    document.body?.appendChild(el);
+    this.remoteAudioElements.set(trackSid, el);
+    void el.play().catch(() => {});
+  }
+
+  private detachRemoteWebAudioTrack(track: RemoteTrack, trackSid: string): void {
+    if (Platform.OS !== 'web') return;
+    const existing = this.remoteAudioElements.get(trackSid);
+    if (existing) {
+      track.detach(existing);
+      existing.remove();
+      this.remoteAudioElements.delete(trackSid);
+    }
+  }
+
+  private clearRemoteAudioElements(): void {
+    this.remoteAudioElements.forEach((el) => {
+      el.srcObject = null;
+      el.remove();
+    });
+    this.remoteAudioElements.clear();
   }
 
   private emitParticipants(): void {
