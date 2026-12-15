@@ -32,7 +32,7 @@ const permissions = [
   {
     key: 'notifications',
     title: 'Thông báo',
-    description: 'Để báo tin nhắn và cuộc gọi đến',
+    description: 'Để ứng dụng có thể hiển thị thông báo',
     icon: require('@/assets/auth/permission-bell.svg'),
     color: colors.lilac,
   },
@@ -109,7 +109,7 @@ export function PermissionsScreen() {
             Sẵn sàng{'\n'}để <Text style={styles.accent}>gọi ngay.</Text>
           </>
         }
-        description="Ứng dụng cần 3 quyền sau để gọi thoại, gọi video và báo cuộc gọi đến khi màn hình đang khoá."
+        description="Cho phép truy cập camera, micrô và thông báo để thiết lập ứng dụng."
       />
       <View style={styles.cards}>
         {permissions.map(({ key, title, description, icon, color }) => {
@@ -135,11 +135,6 @@ export function PermissionsScreen() {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Cho phép ${title}`}
-                  accessibilityHint={
-                    !isApiMode && key !== 'notifications'
-                      ? 'Nhấn giữ để mô phỏng từ chối quyền.'
-                      : undefined
-                  }
                   disabled={action.busy}
                   onPress={() => allow(key)}
                   onLongPress={

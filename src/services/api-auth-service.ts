@@ -203,7 +203,7 @@ export const apiAuthService: AuthService = {
     return { purpose: 'verify-email', email: input.email, sentAt: Date.now() };
   },
   async loginWithGoogle() {
-    throw new Error('Máy chủ chưa hỗ trợ đăng nhập bằng Google.');
+    throw new Error('Vui lòng đăng nhập bằng email để tiếp tục.');
   },
   async sendResetCode() {
     throw new Error('Máy chủ chưa hỗ trợ gửi mã đặt lại mật khẩu.');

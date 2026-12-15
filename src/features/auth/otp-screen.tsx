@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/ui';
-import { DEMO_OTP } from '@/mocks/auth-adapter';
 import { colors, fontFamily, radius, spacing, touchTarget, typography } from '@/theme';
 
 import { AuthError, AuthFooter, AuthHeading, AuthPage } from './auth-form';
@@ -72,9 +71,10 @@ export function OtpScreen() {
       const timestamp = Date.now();
       setNow(timestamp);
       setDeadline(timestamp + resendDelay * 1000);
-      notice.show(isApiMode ? 'Đã gửi lại mã xác minh.' : `Đã gửi lại mã demo ${DEMO_OTP}.`, {
-        autoDismiss: true,
-      });
+      notice.show(
+        isApiMode ? 'Đã gửi lại mã xác minh.' : 'Nhập mã xác thực gồm 6 chữ số để tiếp tục.',
+        { autoDismiss: true },
+      );
     });
   }
 
@@ -91,13 +91,12 @@ export function OtpScreen() {
         description={
           contact ? (
             <>
-              Mã 6 số đã gửi tới <Text style={styles.recipient}>{maskContact(contact)}</Text>.
-              {!isApiMode && ` Mã demo là ${DEMO_OTP}.`}
+              {isApiMode && deadline > 0 ? 'Mã 6 số đã gửi tới ' : 'Nhập mã 6 số cho '}
+              <Text style={styles.recipient}>{maskContact(contact)}</Text>.
+              {isApiMode && deadline === 0 && ' Chọn Gửi lại nếu chưa nhận được mã.'}
             </>
-          ) : isApiMode ? (
-            'Nhập mã xác thực gồm 6 chữ số.'
           ) : (
-            `Nhập mã xác thực demo ${DEMO_OTP} để tiếp tục.`
+            'Nhập mã xác thực gồm 6 chữ số.'
           )
         }
       />
@@ -153,8 +152,8 @@ export function OtpScreen() {
           onPress={() =>
             notice.show(
               isApiMode
-                ? 'Máy chủ hiện gửi mã xác minh qua email.'
-                : 'Đây là tùy chọn mô phỏng. Dùng mã demo để tiếp tục.',
+                ? 'Chọn Gửi lại để nhận mã xác thực qua email.'
+                : 'Nhập mã xác thực gồm 6 chữ số để tiếp tục.',
               { autoDismiss: true },
             )
           }

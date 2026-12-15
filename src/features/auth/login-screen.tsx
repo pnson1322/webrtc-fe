@@ -129,9 +129,6 @@ export function LoginScreen() {
               setContacts((previous) => ({ ...previous, [method]: value }));
               clearError();
             }}
-            helperText={
-              isApiMode && !email ? 'Máy chủ hiện hỗ trợ đăng nhập bằng email.' : undefined
-            }
             error={
               submitted && !contact
                 ? email

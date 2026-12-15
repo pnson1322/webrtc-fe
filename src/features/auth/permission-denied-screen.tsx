@@ -26,7 +26,7 @@ export function PermissionDeniedScreen() {
   function openSettings() {
     action.clearError();
     if (!isApiMode) {
-      setGuidance('Luồng demo. Quay lại để thử cấp quyền hoặc chọn Để sau.');
+      setGuidance('Quay lại màn cấp quyền để thử lại hoặc chọn Để sau.');
       return;
     }
     if (Platform.OS === 'web') {

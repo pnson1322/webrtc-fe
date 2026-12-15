@@ -14,7 +14,7 @@ import { useAuthAction } from './use-auth-action';
 const camera = require('@/assets/auth/profile-camera.svg');
 
 export function ProfileSetupScreen() {
-  const { user, isApiMode, completeProfile } = useAuth();
+  const { user, completeProfile } = useAuth();
   const action = useAuthAction();
   const picture = useAuthAction();
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
@@ -110,7 +110,7 @@ export function ProfileSetupScreen() {
           />
         </View>
       )}
-      {preview && <Text style={styles.hint}>Ảnh xem trước trên thiết bị.</Text>}
+      {preview && <Text style={styles.hint}>Ảnh đã chọn</Text>}
       <AuthError message={picture.error} />
       <View style={styles.fields}>
         <AuthTextField
@@ -154,9 +154,6 @@ export function ProfileSetupScreen() {
           maxLength={160}
           editable={!busy}
         />
-        {isApiMode && bio.length > 0 && (
-          <Text style={styles.hint}>Giới thiệu chỉ hiển thị trong bước dùng thử này.</Text>
-        )}
         <AuthError message={action.error} />
       </View>
       <AuthFooter>

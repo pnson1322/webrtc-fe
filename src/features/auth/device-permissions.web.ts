@@ -31,7 +31,7 @@ export async function askDevicePermission(
 ): Promise<DevicePermissionState> {
   if (permission === 'notifications') {
     if (typeof Notification === 'undefined')
-      throw new Error('Trình duyệt này chưa hỗ trợ thông báo.');
+      throw new Error('Thử bật thông báo trên một trình duyệt khác.');
     return state(await Notification.requestPermission());
   }
 

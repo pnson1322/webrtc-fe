@@ -116,7 +116,11 @@ export function RegisterScreen() {
       </View>
       <AuthHeading
         title="Tạo tài khoản"
-        description="Chỉ mất một phút. Chúng tôi sẽ gửi mã xác thực cho bạn."
+        description={
+          isApiMode && email
+            ? 'Mã xác thực sẽ được gửi đến email bạn đăng ký.'
+            : 'Tạo tài khoản để nhắn tin và gọi video với bạn bè.'
+        }
       />
       <ContactMethodControl
         label="Phương thức đăng ký"
@@ -132,7 +136,6 @@ export function RegisterScreen() {
           onChangeText={(value) => change(method, value)}
           editable={!busy}
           error={unavailable ? undefined : fieldErrors[method]}
-          helperText={unavailable ? 'Đăng ký số điện thoại có trong chế độ demo.' : undefined}
         />
         <View style={styles.password}>
           <AuthTextField

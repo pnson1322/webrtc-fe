@@ -24,7 +24,7 @@ const key = require('@/assets/auth/forgot-key.svg');
 const clock = require('@/assets/auth/forgot-clock.svg');
 
 export function ForgotPasswordScreen() {
-  const { isApiMode, sendResetCode } = useAuth();
+  const { sendResetCode } = useAuth();
   const action = useAuthAction();
   const [method, setMethod] = useState<ContactMethod>('email');
   const [contacts, setContacts] = useState({ email: '', phone: '' });
@@ -46,7 +46,7 @@ export function ForgotPasswordScreen() {
       </View>
       <AuthHeading
         title="Quên mật khẩu?"
-        description="Nhập email hoặc số điện thoại đã đăng ký. Chúng tôi sẽ gửi mã 6 số để bạn đặt lại mật khẩu."
+        description="Nhập email hoặc số điện thoại đã đăng ký để đặt lại mật khẩu."
       />
       <View style={styles.fields}>
         <ContactMethodControl
@@ -72,13 +72,8 @@ export function ForgotPasswordScreen() {
         />
         <View style={styles.hint}>
           <Image source={clock} style={styles.clock} aria-hidden />
-          <Text style={styles.hintText}>Mã demo có hiệu lực trong 5 phút.</Text>
+          <Text style={styles.hintText}>Mã xác nhận có hiệu lực trong 5 phút.</Text>
         </View>
-        {isApiMode && (
-          <Text style={styles.hintText}>
-            Luồng thử. Hãy dùng dữ liệu mẫu để kiểm tra đặt lại mật khẩu.
-          </Text>
-        )}
         <AuthError message={action.error} />
       </View>
       <AuthFooter>

@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/ui';
-import { DEMO_OTP } from '@/mocks/auth-adapter';
 import { colors, fontFamily, spacing, typography } from '@/theme';
 
 import { AuthError, AuthFooter, AuthHeading, AuthPage, AuthTextField } from './auth-form';
@@ -45,8 +44,8 @@ export function ResetPasswordScreen() {
         title="Đặt mật khẩu mới"
         description={
           <>
-            Nhập mã 6 số đã gửi tới <Text style={styles.recipient}>{challenge.contact}</Text> và tạo
-            mật khẩu mới.
+            Nhập mã 6 số cho <Text style={styles.recipient}>{challenge.contact}</Text> và tạo mật
+            khẩu mới.
           </>
         }
       />
@@ -100,7 +99,6 @@ export function ResetPasswordScreen() {
           error={mismatch ? 'Mật khẩu xác nhận chưa khớp.' : undefined}
           onSubmitEditing={submit}
         />
-        <Text style={styles.note}>Mã demo {DEMO_OTP}. Dùng mật khẩu thử cho luồng mô phỏng.</Text>
         <AuthError message={action.error} />
       </View>
       <AuthFooter>
@@ -115,7 +113,6 @@ const styles = StyleSheet.create({
   fields: { gap: spacing.lg },
   code: { gap: spacing.xs },
   label: { ...typography.label, color: colors.textSoft, marginBottom: spacing.xs },
-  note: { ...typography.caption, color: colors.textMuted },
   requirements: { gap: spacing.sm },
   rules: { gap: spacing.xs },
   rule: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
