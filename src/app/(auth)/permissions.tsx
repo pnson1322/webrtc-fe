@@ -1,1 +1,1 @@
-export { PermissionsScreen as default } from '@/features/auth/onboarding-screens';
+export { PermissionsScreen as default } from '@/features/auth/permissions-screen';

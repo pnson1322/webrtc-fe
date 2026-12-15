@@ -1,1 +1,1 @@
-export { OtpScreen as default } from '@/features/auth/onboarding-screens';
+export { OtpScreen as default } from '@/features/auth/otp-screen';

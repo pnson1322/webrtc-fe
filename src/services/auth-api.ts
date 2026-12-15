@@ -1,0 +1,34 @@
+import { apiClient } from './api-client';
+import type { AuthTokens, EmailCredentials, Registration } from './auth-contract';
+
+/** Mirrors UserProfileDto in the current OpenAPI contract. */
+export interface ApiUserProfile {
+  id: string;
+  email: string;
+  username: string;
+  phone: string | null;
+  displayName: string;
+  createdAt: string;
+}
+
+export interface UpdateApiUserProfile {
+  displayName?: string;
+  username?: string;
+  phone?: string | null;
+}
+
+function post<T>(path: string, json: object) {
+  return apiClient.requestData<T>(`/api/auth/${path}`, { method: 'POST', json });
+}
+
+export const authApi = {
+  register: (input: Registration) => post<null>('register', input),
+  signIn: (input: EmailCredentials) => post<AuthTokens>('sign-in', input),
+  verifyEmail: (email: string, code: string) => post<AuthTokens>('verify-email', { email, code }),
+  resendVerification: (email: string) => post<null>('resend-verification', { email }),
+  refresh: (refreshToken: string) => post<AuthTokens>('refresh', { refreshToken }),
+  signOut: (refreshToken: string) => post<null>('sign-out', { refreshToken }),
+  getProfile: (token: string) => apiClient.requestData<ApiUserProfile>('/api/users/me', { token }),
+  updateProfile: (token: string, json: UpdateApiUserProfile) =>
+    apiClient.requestData<ApiUserProfile>('/api/users/me', { token, method: 'PATCH', json }),
+};

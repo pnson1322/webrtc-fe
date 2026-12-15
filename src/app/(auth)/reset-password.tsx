@@ -1,1 +1,1 @@
-export { ResetPasswordScreen as default } from '@/features/auth/onboarding-screens';
+export { ResetPasswordScreen as default } from '@/features/auth/reset-password-screen';

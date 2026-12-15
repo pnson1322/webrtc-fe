@@ -1,1 +1,1 @@
-export { ProfileSetupScreen as default } from '@/features/auth/onboarding-screens';
+export { ProfileSetupScreen as default } from '@/features/auth/profile-setup-screen';

@@ -9,7 +9,7 @@ npm ci
 npx expo start
 ```
 
-Nhấn `w` để mở bản web hoặc quét mã QR bằng Expo Go tương thích SDK 58. Để đặt các URL tích hợp, sao chép `.env.example` sang `.env` rồi khởi động lại Expo. `app.config.ts` chuyển `API_URL`, `SIGNALING_URL` và `TURN_URL` vào `extra`; `src/config/env.ts` đọc các giá trị đó. Các URL xuất hiện trong cấu hình client nên chỉ dùng cho endpoint công khai.
+Nhấn `w` để mở bản web hoặc quét mã QR bằng Expo Go tương thích SDK 58.
 
 ```sh
 npx expo lint
@@ -19,16 +19,26 @@ npm run format
 
 Expo tạo kiểu route trong `.expo/types/` khi khởi động. Chạy lại Expo sau khi thêm route nếu TypeScript còn dùng danh sách cũ.
 
+## Kết nối backend
+
+Sao chép `.env.example` sang `.env`, đặt `EXPO_PUBLIC_API_URL` bằng địa chỉ gốc của backend và khởi động lại Expo. Ví dụ, với endpoint `https://api.example.com/api/auth/sign-in`, hãy đặt `EXPO_PUBLIC_API_URL=https://api.example.com`. Các đường dẫn trong code đã có tiền tố `/api`. Khi chạy web, backend cần cho phép origin của Expo qua CORS. Khi chạy trên thiết bị, dùng địa chỉ mà thiết bị có thể truy cập.
+
+Expo đưa `EXPO_PUBLIC_API_URL` vào bundle web và native. `app.config.ts` cũng ghi URL vào `extra` và nhận `API_URL` cũ làm giá trị dự phòng. `SIGNALING_URL` và `TURN_URL` vẫn được đọc qua `extra`. Giữ bí mật và token phía máy chủ ngoài các biến cấu hình được đóng gói vào ứng dụng. Khi URL API trống, app chạy chế độ mock. Để test với backend hiện tại trên Expo web localhost, dùng `EXPO_PUBLIC_API_URL=https://webrtc.nguyenhuy.id.vn` và `EXPO_PUBLIC_WEB_API_PROXY=1`.
+
+Chế độ API dùng đăng nhập email, đăng ký, xác minh và gửi lại mã email, lấy và cập nhật hồ sơ, refresh và đăng xuất. `auth-api.ts` khai báo hợp đồng từng endpoint. `api-auth-service.ts` quản lý phiên, lưu token mới sau khi refresh và thử lại một lần với request hồ sơ bị 401. Native giữ phiên API bằng SecureStore. Web chỉ giữ token API trong bộ nhớ nên cần đăng nhập lại sau khi tải lại trang.
+
+Xem [checklist test manual và bảng API còn thiếu](docs/module-1-api.md).
+
 ## Thử luồng mock
 
-1. Đăng nhập bằng email hoặc số điện thoại bất kỳ và mật khẩu từ 8 ký tự. Có thể thử Đăng ký hoặc Tiếp tục với Google để vào cùng luồng OTP.
+1. Đăng nhập bằng email hoặc số điện thoại bất kỳ và mật khẩu từ 8 ký tự. Có thể thử Đăng ký (nhập lại mật khẩu và chọn đồng ý) hoặc Tiếp tục với Google để vào cùng luồng OTP.
 2. Điền `123456` ở màn Xác thực OTP. Chọn tên hiển thị ở Thiết lập hồ sơ.
-3. Chọn **Cấp quyền** để vào Trò chuyện. Chọn **Từ chối** để thử lại hoặc tiếp tục từ màn Quyền bị từ chối.
+3. Chọn **Bắt đầu sử dụng** để vào Trò chuyện. Nhấn giữ **Cho phép Microphone** để thử màn Quyền bị từ chối, rồi chọn **Để sau** để tiếp tục.
 4. Từ Trò chuyện, mở hội thoại Lan Anh hoặc Nhóm Dự án Q4. Tab Cuộc gọi có các điểm vào mô phỏng cuộc gọi đi, đến và nhóm. Các màn gọi mở toàn màn hình.
 5. Vào **Cá nhân → Cài đặt → Đăng xuất** để quay lại Đăng nhập. Có thể mở `/dev/components` trước khi đăng nhập để xem bộ component.
-6. Ở Đăng nhập, chọn **Quên mật khẩu? → Gửi mã OTP → Xác thực → Đặt lại mật khẩu** để thử nhánh khôi phục.
+6. Ở Đăng nhập, chọn **Quên mật khẩu? → Gửi mã xác nhận**. Nhập OTP `123456` và mật khẩu thử có chữ hoa, chữ thường, cùng số hoặc ký tự đặc biệt rồi chọn **Đổi mật khẩu**.
 
-Mock auth phản hồi sau 400 ms. Native lưu phiên bằng SecureStore, còn web lưu phiên demo bằng localStorage. OTP đang chờ chỉ tồn tại trong bộ nhớ. Tiến độ sau OTP được lưu cùng phiên để có thể tiếp tục thiết lập sau khi mở lại app. Các nút Google, đặt lại mật khẩu và cấp quyền chạy luồng mô phỏng. Màn login dùng frame [Đăng nhập trong Figma](https://www.figma.com/design/0r0NgKHjmxTy9uHfdEWM0E/WebRTC-Mobile-App-%E2%80%93-Prototype?node-id=7-40) và tên tạm **WebRTC**. Ô mật khẩu có viền lime khi focus và hỗ trợ hiện hoặc ẩn mật khẩu.
+Mock auth phản hồi sau 400 ms. Native lưu phiên bằng SecureStore, còn web lưu phiên demo bằng localStorage. OTP đang chờ chỉ tồn tại trong bộ nhớ. Tiến độ sau OTP được lưu cùng phiên để có thể tiếp tục thiết lập sau khi mở lại app. Các màn Module 1 dùng tên tạm **WebRTC**. [Prototype Module 1 trong Figma](https://www.figma.com/design/0r0NgKHjmxTy9uHfdEWM0E/WebRTC-Mobile-App-%E2%80%93-Prototype?node-id=7-39)
 
 ## Cấu trúc và file bàn giao
 
@@ -39,6 +49,8 @@ app.config.ts
 eslint.config.js
 assets/login/
   inner-ring.svg, outer-ring.svg, waves.svg
+assets/auth/
+  artwork và icon SVG tải từ Figma
 src/
   app/
     _layout.tsx, index.tsx
@@ -66,8 +78,12 @@ src/
   config/env.ts
   features/
     auth/
-      auth-layout.tsx, auth-provider.tsx, login-screen.tsx
-      onboarding-screens.tsx, use-mock-action.ts
+      auth-layout.tsx, auth-provider.tsx, auth-form.tsx, auth-navigation.tsx
+      login-screen.tsx, register-screen.tsx, otp-screen.tsx, otp-input.tsx
+      forgot-password-screen.tsx, reset-password-screen.tsx, password-strength.tsx
+      profile-setup-screen.tsx, permissions-screen.tsx, permission-denied-screen.tsx
+      device-permissions.ts, device-permissions.web.ts, device-permissions.types.ts
+      use-auth-action.ts
     call/call-layout.tsx, call/screens.tsx
     call-history/calls-screen.tsx
     chat/screens.tsx
@@ -77,8 +93,9 @@ src/
     settings/screens.tsx, settings/settings-store.ts
   mocks/index.ts, mocks/auth-adapter.ts
   services/
-    api-client.ts, auth-contract.ts, auth.ts, session-storage.ts
-    session-storage.web.ts, chat.ts, contact.ts, call.ts, not-implemented.ts
+    api-client.ts, auth-contract.ts, auth.ts, auth-api.ts
+    api-auth-service.ts, mock-auth-service.ts, session-storage.ts, session-storage.web.ts
+    chat.ts, contact.ts, call.ts, not-implemented.ts
   theme/index.ts
   types/index.ts
 ```

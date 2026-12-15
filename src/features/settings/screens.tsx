@@ -7,7 +7,7 @@ import { Text } from 'react-native';
 import { PlaceholderScreen } from '@/components/placeholder-screen';
 import { Avatar, Button, Card, ListRow, Toggle } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth-provider';
-import { useMockAction } from '@/features/auth/use-mock-action';
+import { useAuthAction } from '@/features/auth/use-auth-action';
 import { colors, typography } from '@/theme';
 
 import { useSettingsStore } from './settings-store';
@@ -61,7 +61,7 @@ export function EditProfileScreen() {
 
 export function SettingsScreen() {
   const { logout } = useAuth();
-  const { busy, error, run } = useMockAction();
+  const { busy, error, run } = useAuthAction();
   const notifyMessages = useSettingsStore((state) => state.settings.notifyMessages);
   const setSetting = useSettingsStore((state) => state.setSetting);
 
