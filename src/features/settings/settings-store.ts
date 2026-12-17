@@ -7,12 +7,12 @@ import type { AppSettings } from '@/types';
 export const defaultSettings: AppSettings = {
   notifyMessages: true,
   notifyCalls: true,
-  showPreview: true,
+  showPreview: false,
   allowDiscovery: true,
   showOnline: true,
   readReceipts: true,
   noiseSuppression: true,
-  hdOnWifiOnly: true,
+  hdOnWifiOnly: false,
   videoQuality: 'auto',
 };
 

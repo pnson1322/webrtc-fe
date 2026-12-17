@@ -1,1 +1,1 @@
-export { MeScreen as default } from '@/features/settings/screens';
+export { MeScreen as default } from '@/features/settings/me-screen';

@@ -17,6 +17,11 @@ export interface User {
   lastSeenAt?: IsoDateTime;
 }
 
+/** Someone the current user blocked. The date is missing when it is not known. */
+export interface BlockedUser extends Pick<User, 'id' | 'displayName' | 'username' | 'avatarColor'> {
+  blockedAt?: IsoDateTime;
+}
+
 /** An invitation from one user to add another user as a friend. */
 export interface FriendRequest {
   id: string;

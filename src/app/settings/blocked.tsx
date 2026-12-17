@@ -1,1 +1,1 @@
-export { BlockedUsersScreen as default } from '@/features/settings/screens';
+export { BlockedUsersScreen as default } from '@/features/settings/blocked-users-screen';
