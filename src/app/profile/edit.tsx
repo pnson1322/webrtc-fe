@@ -1,1 +1,1 @@
-export { EditProfileScreen as default } from '@/features/settings/screens';
+export { EditProfileScreen as default } from '@/features/settings/edit-profile-screen';

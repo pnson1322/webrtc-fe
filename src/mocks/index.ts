@@ -1,10 +1,13 @@
 import { colors } from '@/theme';
-import type { CallLog, Conversation, FriendRequest, Message, User } from '@/types';
+import type { BlockedUser, CallLog, Conversation, FriendRequest, Message, User } from '@/types';
 
 export const currentUser: User = {
   id: 'current-user',
   displayName: 'Nguyễn Văn A',
   username: 'nguyenvana',
+  email: 'ban@email.com',
+  phone: '0901234568',
+  bio: 'Thích gọi video hơn nhắn tin.',
   avatarColor: colors.lime,
   isOnline: true,
 };
@@ -22,6 +25,23 @@ export const quocBao = person('quocbao', 'Quốc Bảo', colors.sky, false);
 
 export const mockUsers = [lanAnh, minhKhoa, thuHa, hoangPhuc, ngocVy, quocBao];
 export const mockFriends = [lanAnh, minhKhoa, thuHa, hoangPhuc];
+
+export const mockBlockedUsers: BlockedUser[] = [
+  {
+    id: 'phamquan',
+    displayName: 'Phạm Quân',
+    username: 'phamquan',
+    avatarColor: colors.peach,
+    blockedAt: '2026-10-12T05:00:00Z',
+  },
+  {
+    id: 'leduy',
+    displayName: 'Lê Duy',
+    username: 'leduy',
+    avatarColor: colors.sky,
+    blockedAt: '2026-09-03T05:00:00Z',
+  },
+];
 
 const latest = '2026-12-04T09:30:00Z';
 export const mockMessages: Message[] = [

@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar, Button } from '@/components/ui';
+import { pickAvatar } from '@/features/settings/pick-avatar';
+import { maxBioLength, useProfile } from '@/features/settings/use-profile';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme';
 
 import { AuthError, AuthFooter, AuthHeading, AuthPage, AuthTextField } from './auth-form';
@@ -15,6 +16,7 @@ const camera = require('@/assets/auth/profile-camera.svg');
 
 export function ProfileSetupScreen() {
   const { user, completeProfile } = useAuth();
+  const { saveProfile: save } = useProfile();
   const action = useAuthAction();
   const picture = useAuthAction();
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
@@ -28,22 +30,9 @@ export function ProfileSetupScreen() {
 
   function pickImage(source: 'camera' | 'library') {
     void picture.run(async () => {
-      const options: ImagePicker.ImagePickerOptions = {
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.7,
-      };
-      if (source === 'camera' && Platform.OS !== 'web') {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) throw new Error('Hãy cho phép camera hoặc chọn ảnh từ thư viện.');
-      }
-      const result =
-        source === 'camera'
-          ? await ImagePicker.launchCameraAsync(options)
-          : await ImagePicker.launchImageLibraryAsync(options);
-      if (!result.canceled) {
-        setPreview(result.assets[0].uri);
+      const image = await pickAvatar(source);
+      if (image) {
+        setPreview(image);
         setShowPicker(false);
       }
     });
@@ -52,10 +41,11 @@ export function ProfileSetupScreen() {
   function saveProfile() {
     if (busy || !validUsername || !displayName.trim()) return;
     void action.run(() =>
-      completeProfile({
+      save({
         displayName: displayName.trim(),
         username: normalizedUsername,
         bio: bio.trim(),
+        avatarUrl: preview,
       }),
     );
   }
@@ -151,7 +141,7 @@ export function ProfileSetupScreen() {
             setBio(value);
             action.clearError();
           }}
-          maxLength={160}
+          maxLength={maxBioLength}
           editable={!busy}
         />
         <AuthError message={action.error} />

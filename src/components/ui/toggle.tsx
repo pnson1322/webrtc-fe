@@ -34,11 +34,11 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: radius.pill,
     backgroundColor: colors.border,
-    padding: 4,
+    padding: 3,
     justifyContent: 'center',
   },
   trackOn: { backgroundColor: colors.lime, alignItems: 'flex-end' },
-  knob: { width: 22, height: 22, borderRadius: radius.pill, backgroundColor: colors.textMuted },
+  knob: { width: 24, height: 24, borderRadius: radius.pill, backgroundColor: colors.textMuted },
   knobOn: { backgroundColor: colors.onLime },
   disabled: { opacity: 0.65 },
 });
