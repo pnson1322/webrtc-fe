@@ -90,7 +90,9 @@ src/
     contacts/screens.tsx
     foundation/
       root-layout.tsx, tabs-layout.tsx, component-gallery-screen.tsx
-    settings/screens.tsx, settings/settings-store.ts
+    settings/
+      me-screen.tsx, edit-profile-screen.tsx, settings-screen.tsx, blocked-users-screen.tsx
+      settings-layout.tsx, settings-store.ts, use-profile.ts, pick-avatar.ts
   mocks/index.ts, mocks/auth-adapter.ts
   services/
     api-client.ts, auth-contract.ts, auth.ts, auth-api.ts
@@ -100,7 +102,7 @@ src/
   types/index.ts
 ```
 
-`src/app/` chứa các route và layout, mỗi file chỉ re-export component từ feature tương ứng. `src/types/` chứa hợp đồng dữ liệu chung. `src/services/api-client.ts` cung cấp `apiClient` dùng fetch và `createApiClient(adapter)` để dùng mock. `chatService`, `contactService` và `callService` khai báo điểm tích hợp và trả lỗi `NotImplemented`. Dữ liệu demo nằm trong `src/mocks/`. `app.json`, `package.json`, `package-lock.json` và `.gitignore` được cập nhật từ scaffold Expo.
+`src/app/` chứa các route và layout, mỗi file chỉ re-export component từ feature tương ứng. `src/types/` chứa hợp đồng dữ liệu chung. `src/services/api-client.ts` cung cấp `apiClient` dùng fetch và `createApiClient(adapter)` để dùng mock. `chatService`, `callService` và phần bạn bè của `contactService` khai báo điểm tích hợp và trả lỗi `NotImplemented`. Riêng `contactService.listBlocked`, `countBlocked`, `block` và `unblock` đã gọi `/api/blocks`. Dữ liệu demo nằm trong `src/mocks/`. `app.json`, `package.json`, `package-lock.json` và `.gitignore` được cập nhật từ scaffold Expo.
 
 ## Phân công và phần triển khai tiếp
 
@@ -111,6 +113,12 @@ src/
 | C     | `auth/`, `settings/` và phần khung dùng chung | Module 1 và 5. Tích hợp auth, Google, OTP và reset mật khẩu thật. Triển khai quyền hệ điều hành, chỉnh sửa hồ sơ, danh sách chặn và các điều khiển cài đặt còn lại.                                     |
 
 Mỗi người sửa feature được giao và route tương ứng. Tách PR riêng khi thay đổi `src/types/`, `src/theme/` hoặc `src/components/ui/` để cả nhóm cùng review.
+
+## Module 5 · Hồ sơ và cài đặt
+
+Họ tên, username, danh sách chặn và đăng xuất dùng API. Ảnh đại diện, giới thiệu và các công tắc cài đặt đang lưu trên thiết bị. Một số dòng như "Xác thực 2 lớp: Đang bật" là chữ tĩnh, cần nối API hoặc ẩn trước khi phát hành.
+
+Xem [API còn thiếu, quyết định và checklist của Module 5](docs/module-5-api.md).
 
 ## Thêm màn hình
 
