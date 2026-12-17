@@ -8,7 +8,7 @@ import type { ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, radius, spacing, touchTarget, typography } from '@/theme';
+import { colors, spacing, touchTarget, typography } from '@/theme';
 
 const tabs = [
   { name: 'chats', href: '/chats', label: 'Trò chuyện', icon: MessageCircle },
@@ -25,17 +25,20 @@ interface TabButtonProps extends ComponentProps<typeof Pressable> {
 }
 
 function TabButton({ icon: Icon, label, isFocused = false, ...props }: TabButtonProps) {
-  const color = isFocused ? colors.onLime : colors.textMuted;
   return (
     <Pressable
       {...props}
       accessibilityRole="tab"
       accessibilityLabel={label}
       aria-selected={isFocused}
-      style={[styles.tab, isFocused && styles.tabSelected]}
+      style={styles.tab}
     >
-      <Icon size={19} color={color} />
-      <Text style={[typography.tabLabel, { color }]}>{label}</Text>
+      <View style={[styles.pill, isFocused && styles.pillSelected]}>
+        <Icon size={20} color={isFocused ? colors.onLime : colors.textMuted} />
+      </View>
+      <Text style={[typography.tabLabel, { color: isFocused ? colors.text : colors.textMuted }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -48,7 +51,7 @@ export function TabsLayout() {
       <TabList asChild>
         <View
           accessibilityRole="tablist"
-          style={{ ...styles.bar, marginBottom: Math.max(insets.bottom, spacing.md) }}
+          style={{ ...styles.bar, marginBottom: Math.max(insets.bottom, spacing.lg) }}
         >
           {tabs.map(({ name, href, label, icon }) => (
             <TabTrigger key={name} name={name} href={href} asChild>
@@ -66,15 +69,13 @@ const styles = StyleSheet.create({
   slot: { flex: 1 },
   bar: {
     flexDirection: 'row',
-    gap: spacing.xs,
-    marginHorizontal: spacing.lg,
-    alignSelf: 'center',
-    width: '92%',
-    maxWidth: 540,
-    padding: spacing.xs,
+    marginTop: spacing.xs,
+    marginHorizontal: 14,
+    minHeight: 64,
+    paddingHorizontal: 6,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.pill,
+    borderRadius: 24,
     backgroundColor: colors.surface,
   },
   tab: {
@@ -83,8 +84,16 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.xs,
-    borderRadius: radius.pill,
+    gap: 3,
   },
-  tabSelected: { backgroundColor: colors.lime },
+  pill: {
+    width: 52,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    // Android ignores a 999 radius on this view once it gets a background.
+    borderRadius: 15,
+    overflow: 'hidden',
+  },
+  pillSelected: { backgroundColor: colors.lime },
 });
