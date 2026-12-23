@@ -1,1 +1,1 @@
-export { ChatsScreen as default } from '@/features/chat/screens';
+export { InboxScreen as default } from '@/features/chat';

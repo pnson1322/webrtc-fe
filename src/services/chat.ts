@@ -1,31 +1,33 @@
+import { mockChatAdapter } from '@/mocks/chat-adapter';
 import type { Conversation, Message } from '@/types';
-
-import { notImplemented } from './not-implemented';
 
 export type SendMessageInput = Pick<
   Message,
-  'conversationId' | 'type' | 'text' | 'mediaUrl' | 'durationSec'
+  'conversationId' | 'type' | 'text' | 'mediaUrl' | 'mediaColor' | 'durationSec'
 >;
+
+export interface CreateConversationInput {
+  memberIds: string[];
+  /** Used for groups. Direct conversations take the other member's name. */
+  title?: string;
+}
 
 export interface ChatService {
   listConversations(): Promise<Conversation[]>;
   listMessages(conversationId: string): Promise<Message[]>;
   sendMessage(input: SendMessageInput): Promise<Message>;
+  createConversation(input: CreateConversationInput): Promise<Conversation>;
+  addMembers(conversationId: string, memberIds: string[]): Promise<Conversation>;
+  markRead(conversationId: string): Promise<void>;
+  setMuted(conversationId: string, muted: boolean): Promise<void>;
+  leaveConversation(conversationId: string): Promise<void>;
   /** Returns an unsubscribe callback. */
   subscribe(conversationId: string, onMessage: (message: Message) => void): () => void;
 }
 
-export const chatService: ChatService = {
-  async listConversations() {
-    return notImplemented('chatService.listConversations');
-  },
-  async listMessages() {
-    return notImplemented('chatService.listMessages');
-  },
-  async sendMessage() {
-    return notImplemented('chatService.sendMessage');
-  },
-  subscribe() {
-    return notImplemented('chatService.subscribe');
-  },
-};
+/**
+ * Chat data for Module 2. The backend exposes chat REST endpoints and the `/chat`
+ * Socket.IO namespace, but their payload contract is not documented in this repo,
+ * so the screens run on the mock adapter until the contract is confirmed.
+ */
+export const chatService: ChatService = mockChatAdapter;
