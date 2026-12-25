@@ -107,6 +107,31 @@ async function ensureKnownChat(conversationId: string): Promise<void> {
   }
 }
 
+/**
+ * Resolves a peer that has never chatted with us yet (e.g. tapping "Nhắn tin"
+ * in Danh bạ or the friend strip). The chat list cannot know them, so fall
+ * back to the friends list, which is who a 1:1 conversation can be opened with.
+ */
+async function ensureKnownUser(userId: string): Promise<User | undefined> {
+  if (knownUsers.has(userId)) return knownUsers.get(userId);
+  await ensureKnownChat(userId);
+  const fromChats = knownUsers.get(userId);
+  if (fromChats) return fromChats;
+  try {
+    let totalPages = 1;
+    for (let page = 1; page <= totalPages; page += 1) {
+      const response = await chatApi.listFriends({ page, limit: 50 });
+      for (const friend of response.items) remember(friend);
+      totalPages = response.totalPages;
+      const found = knownUsers.get(userId);
+      if (found) return found;
+    }
+  } catch {
+    // Fall through: the caller surfaces "not found" with a retry hint.
+  }
+  return knownUsers.get(userId);
+}
+
 export const apiChatAdapter: ChatService = {
   isMock: false,
 
@@ -200,7 +225,7 @@ export const apiChatAdapter: ChatService = {
 
     if (memberIds.length === 1) {
       // A 1:1 chat has no create endpoint: it exists implicitly per user pair.
-      const peer = knownUsers.get(memberIds[0]);
+      const peer = await ensureKnownUser(memberIds[0]);
       if (!peer) {
         throw new Error('Không tìm thấy người dùng này. Hãy tải lại danh sách bạn bè.');
       }

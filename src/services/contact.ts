@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { mockBlockedUsers, mockUsers } from '@/mocks';
+import { mockBlockedUsers, mockFriendRequests, mockUsers } from '@/mocks';
 import { colors } from '@/theme';
 import type { BlockedUser, FriendRequest, User } from '@/types';
 
@@ -10,11 +10,24 @@ import { chatApi, type ApiFriendRequest, type ApiSearchResult } from './chat-api
 import { getSessionUser } from './session-user';
 import { toUserSummary, type ApiUserSummaryLike } from './user-mapper';
 
+/** Mirrors the Relationship enum of SearchResultDto in the OpenAPI contract. */
+export type FriendRelationship = 'none' | 'friends' | 'request_sent' | 'request_received';
+
+export interface ContactSearchResult {
+  user: User;
+  relationship: FriendRelationship;
+}
+
 export interface ContactService {
   listFriends(): Promise<User[]>;
   listRequests(): Promise<FriendRequest[]>;
+  listOutgoingRequests(): Promise<FriendRequest[]>;
   searchUsers(query: string): Promise<User[]>;
+  /** Search results with the relationship to each user, for the action button. */
+  searchUsersDetailed(query: string): Promise<ContactSearchResult[]>;
   sendRequest(userId: string): Promise<FriendRequest>;
+  cancelRequest(userId: string): Promise<void>;
+  removeFriend(userId: string): Promise<void>;
   respondRequest(requestId: string, status: 'accepted' | 'declined'): Promise<FriendRequest>;
   /** Everyone the current user blocked, newest first. */
   listBlocked(): Promise<BlockedUser[]>;
@@ -122,10 +135,39 @@ const apiContacts = {
     return Promise.all(response.data.map((request) => toFriendRequest(request, 'incoming')));
   },
 
+  async listOutgoingRequests(): Promise<FriendRequest[]> {
+    const response = await authenticatedApiClient.request<{
+      data: ApiFriendRequest[];
+    }>('/api/friends/requests?direction=outgoing');
+    return Promise.all(response.data.map((request) => toFriendRequest(request, 'outgoing')));
+  },
+
   async searchUsers(query: string): Promise<User[]> {
     if (query.trim().length < 2) return [];
     const results: ApiSearchResult[] = await chatApi.searchUsers(query.trim());
     return results.map(toUserSummary);
+  },
+
+  async searchUsersDetailed(query: string): Promise<ContactSearchResult[]> {
+    if (query.trim().length < 2) return [];
+    const results: ApiSearchResult[] = await chatApi.searchUsers(query.trim());
+    return results.map((result) => ({
+      user: toUserSummary(result),
+      relationship: result.relationship,
+    }));
+  },
+
+  async cancelRequest(userId: string): Promise<void> {
+    await authenticatedApiClient.request<void>(
+      `/api/friends/requests/${encodeURIComponent(userId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  async removeFriend(userId: string): Promise<void> {
+    await authenticatedApiClient.request<void>(`/api/friends/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    });
   },
 
   async sendRequest(userId: string): Promise<FriendRequest> {
@@ -235,12 +277,19 @@ const mockBlocks: typeof apiBlocks = {
   },
 };
 
+let demoFriends = mockUsers.slice(0, 4);
+let demoOutgoingRequests: FriendRequest[] = [];
+let demoIncomingRequests: FriendRequest[] = [...mockFriendRequests];
+
 const mockContacts = {
   async listFriends() {
-    return mockUsers.slice(0, 4);
+    return [...demoFriends];
   },
   async listRequests() {
-    return [];
+    return [...demoIncomingRequests];
+  },
+  async listOutgoingRequests() {
+    return [...demoOutgoingRequests];
   },
   async searchUsers(query: string) {
     const needle = query.trim().toLocaleLowerCase('vi');
@@ -251,27 +300,61 @@ const mockContacts = {
         user.username.toLocaleLowerCase('vi').includes(needle),
     );
   },
+  async searchUsersDetailed(query: string): Promise<ContactSearchResult[]> {
+    const users = await mockContacts.searchUsers(query);
+    return users.map((user) => {
+      const isFriend = demoFriends.some((friend) => friend.id === user.id);
+      const sent = demoOutgoingRequests.some((request) => request.to.id === user.id);
+      const received = demoIncomingRequests.some((request) => request.from.id === user.id);
+      return {
+        user,
+        relationship: isFriend
+          ? ('friends' as FriendRelationship)
+          : sent
+            ? ('request_sent' as FriendRelationship)
+            : received
+              ? ('request_received' as FriendRelationship)
+              : ('none' as FriendRelationship),
+      };
+    });
+  },
+  async cancelRequest(userId: string): Promise<void> {
+    demoOutgoingRequests = demoOutgoingRequests.filter((request) => request.to.id !== userId);
+  },
+  async removeFriend(userId: string): Promise<void> {
+    demoFriends = demoFriends.filter((friend) => friend.id !== userId);
+  },
   async sendRequest(userId: string) {
     const target = mockUsers.find(({ id }) => id === userId);
     if (!target) throw new Error('Không tìm thấy người dùng.');
-    return {
+    const request: FriendRequest = {
       id: `request-${Date.now()}`,
       from: await getSessionUser(),
       to: target,
       mutualCount: 0,
       createdAt: new Date().toISOString(),
-      status: 'pending' as const,
+      status: 'pending',
     };
+    demoOutgoingRequests = [request, ...demoOutgoingRequests.filter((r) => r.to.id !== userId)];
+    return request;
   },
   async respondRequest(requestId: string, status: 'accepted' | 'declined') {
-    return {
+    const incoming = demoIncomingRequests.find((request) => request.id === requestId);
+    const target =
+      incoming?.from ?? mockUsers.find((user) => user.id === requestId) ?? mockUsers[0];
+    demoIncomingRequests = demoIncomingRequests.filter((request) => request.id !== requestId);
+    const request: FriendRequest = {
       id: requestId,
-      from: mockUsers[0],
+      from: target,
       to: await getSessionUser(),
-      mutualCount: 0,
-      createdAt: new Date().toISOString(),
+      mutualCount: incoming?.mutualCount ?? 0,
+      createdAt: incoming?.createdAt ?? new Date().toISOString(),
       status,
     };
+    if (status === 'accepted' && !demoFriends.some((friend) => friend.id === target.id)) {
+      demoFriends = [target, ...demoFriends];
+    }
+    return request;
   },
 };
 
