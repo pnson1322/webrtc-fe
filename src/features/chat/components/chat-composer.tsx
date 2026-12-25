@@ -23,9 +23,19 @@ interface ChatComposerProps {
   onSend: (payload: ComposerSend) => Promise<void>;
   onAttachPress?: () => void;
   isSending?: boolean;
+  /**
+   * Set when the backend cannot store this kind of message. The control stays
+   * visible but explains itself instead of pretending the message was sent.
+   */
+  mediaDisabledReason?: string;
 }
 
-export function ChatComposer({ onSend, onAttachPress, isSending }: ChatComposerProps) {
+export function ChatComposer({
+  onSend,
+  onAttachPress,
+  isSending,
+  mediaDisabledReason,
+}: ChatComposerProps) {
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const recorder = useVoiceRecorder();
@@ -39,6 +49,10 @@ export function ChatComposer({ onSend, onAttachPress, isSending }: ChatComposerP
   }
 
   async function handlePickImage() {
+    if (mediaDisabledReason) {
+      setNotice(mediaDisabledReason);
+      return;
+    }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       setNotice('Cần quyền truy cập thư viện ảnh để gửi ảnh.');
@@ -54,6 +68,10 @@ export function ChatComposer({ onSend, onAttachPress, isSending }: ChatComposerP
   }
 
   async function handleMic() {
+    if (mediaDisabledReason) {
+      setNotice(mediaDisabledReason);
+      return;
+    }
     if (recorder.isRecording) {
       const { uri, durationSec } = await recorder.stop();
       await onSend({ type: 'voice', mediaUrl: uri, durationSec });

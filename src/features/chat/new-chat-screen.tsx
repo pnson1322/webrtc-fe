@@ -3,7 +3,7 @@ import Check from 'lucide-react-native/icons/check';
 import Search from 'lucide-react-native/icons/search';
 import UserRoundPlus from 'lucide-react-native/icons/user-round-plus';
 import X from 'lucide-react-native/icons/x';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,6 +17,7 @@ import { useChatStore } from './use-chat-store';
 export function NewChatScreen() {
   const insets = useSafeAreaInsets();
   const friends = useChatStore((state) => state.friends);
+  const loadFriends = useChatStore((state) => state.loadFriends);
   const createConversation = useChatStore((state) => state.createConversation);
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -24,6 +25,10 @@ export function NewChatScreen() {
   const [groupName, setGroupName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void loadFriends();
+  }, [loadFriends]);
 
   const selected = useMemo(
     () =>
@@ -58,13 +63,21 @@ export function NewChatScreen() {
 
   async function handleCreate() {
     if (selected.length === 0 || submitting) return;
+    const wantsGroup = groupMode || selected.length > 1;
+    // POST /api/groups needs a name and at least two friends.
+    if (wantsGroup && selected.length < 2) {
+      setError('Nhóm cần ít nhất 2 người bạn.');
+      return;
+    }
+    if (wantsGroup && !groupName.trim()) {
+      setError('Hãy nhập tên nhóm.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     const conversation = await createConversation(
       selected.map((friend) => friend.id),
-      groupMode || selected.length > 1
-        ? groupName.trim() || `Nhóm ${selected.length} người`
-        : undefined,
+      wantsGroup ? groupName.trim() : undefined,
     );
     setSubmitting(false);
     if (!conversation) {
@@ -162,7 +175,7 @@ export function NewChatScreen() {
         {groupMode && (
           <TextInput
             accessibilityLabel="Tên nhóm"
-            placeholder="Tên nhóm (không bắt buộc)"
+            placeholder="Tên nhóm"
             placeholderTextColor={colors.textMuted}
             value={groupName}
             onChangeText={setGroupName}

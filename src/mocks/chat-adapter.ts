@@ -1,4 +1,9 @@
-import type { ChatService, CreateConversationInput, SendMessageInput } from '@/services/chat';
+import type {
+  ChatService,
+  CreateConversationInput,
+  MessagePage,
+  SendMessageInput,
+} from '@/services/chat';
 import type { Conversation, Message } from '@/types';
 
 import { mockChatConversations, mockChatMessages } from './chat-data';
@@ -28,10 +33,16 @@ function lastMessageOf(conversationId: string): Message | undefined {
 const conversations: Conversation[] = mockChatConversations.map(cloneConversation);
 const messages: Message[] = mockChatMessages.map(cloneMessage);
 const subscribers = new Map<string, Set<(message: Message) => void>>();
+const inboxSubscribers = new Set<(conversationId: string, message: Message) => void>();
+const muted = new Set<string>(conversations.filter(({ muted: on }) => on).map(({ id }) => id));
 
 function withLastMessage(conversation: Conversation): Conversation {
   const last = lastMessageOf(conversation.id);
-  return { ...conversation, lastMessage: last && cloneMessage(last) };
+  return {
+    ...conversation,
+    lastMessage: last && cloneMessage(last),
+    muted: muted.has(conversation.id) || undefined,
+  };
 }
 
 let nextId = 0;
@@ -41,6 +52,12 @@ function createId(prefix: string) {
 }
 
 export const mockChatAdapter: ChatService = {
+  isMock: true,
+
+  async getCurrentUser() {
+    return currentUser;
+  },
+
   async listConversations() {
     await wait();
     return conversations
@@ -49,12 +66,25 @@ export const mockChatAdapter: ChatService = {
       .map(cloneConversation);
   },
 
-  async listMessages(conversationId) {
+  async listMessages(conversationId, cursor?: string): Promise<MessagePage> {
     await wait();
-    return messages
+    const ordered = messages
       .filter(({ conversationId: id }) => id === conversationId)
-      .map(cloneMessage)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // Matches the backend: a page ends where the cursor points, newest first.
+    const end = cursor ? ordered.findIndex(({ id }) => id === cursor) : ordered.length;
+    const stop = end === -1 ? 0 : end;
+    const start = Math.max(0, stop - 20);
+    return {
+      messages: ordered.slice(start, stop),
+      nextCursor: start > 0 ? ordered[start].id : null,
+    };
+  },
+
+  async getConversation(conversationId) {
+    await wait(0);
+    const conversation = conversations.find(({ id }) => id === conversationId);
+    return conversation ? cloneConversation(withLastMessage(conversation)) : null;
   },
 
   async sendMessage(input: SendMessageInput) {
@@ -78,6 +108,9 @@ export const mockChatAdapter: ChatService = {
     conversation.updatedAt = message.createdAt;
     for (const listener of subscribers.get(input.conversationId) ?? []) {
       listener(cloneMessage(message));
+    }
+    for (const listener of inboxSubscribers) {
+      listener(input.conversationId, cloneMessage(message));
     }
     return cloneMessage(message);
   },
@@ -103,7 +136,8 @@ export const mockChatAdapter: ChatService = {
     if (existing) return cloneConversation(withLastMessage(existing));
 
     const conversation: Conversation = {
-      id: createId(isGroup ? 'group' : 'direct'),
+      id: isGroup ? createId('group') : (memberIds[0] ?? createId('direct')),
+      groupId: isGroup ? createId('group') : undefined,
       type: isGroup ? 'group' : 'direct',
       title: title?.trim() || uniqueMembers[1]?.displayName || 'Hội thoại mới',
       members: uniqueMembers,
@@ -111,6 +145,7 @@ export const mockChatAdapter: ChatService = {
       updatedAt: new Date().toISOString(),
       adminIds: isGroup ? [currentUser.id] : undefined,
     };
+    if (isGroup && conversation.groupId) conversation.id = conversation.groupId;
     conversations.push(conversation);
     return cloneConversation(conversation);
   },
@@ -138,10 +173,14 @@ export const mockChatAdapter: ChatService = {
     return cloneConversation(withLastMessage(conversation));
   },
 
-  async setMuted(conversationId, muted) {
+  async setMuted(conversationId, value) {
     await wait(80);
-    const conversation = conversations.find(({ id }) => id === conversationId);
-    if (conversation) conversation.muted = muted;
+    if (value) muted.add(conversationId);
+    else muted.delete(conversationId);
+  },
+
+  async isMuted(conversationId) {
+    return muted.has(conversationId);
   },
 
   async leaveConversation(conversationId) {
@@ -161,5 +200,16 @@ export const mockChatAdapter: ChatService = {
     return () => {
       listeners.delete(onMessage);
     };
+  },
+
+  subscribeInbox(onMessage) {
+    inboxSubscribers.add(onMessage);
+    return () => {
+      inboxSubscribers.delete(onMessage);
+    };
+  },
+
+  subscribeReconnect() {
+    return () => {};
   },
 };

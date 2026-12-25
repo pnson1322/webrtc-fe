@@ -20,6 +20,7 @@ import { Avatar, Button, EmptyState } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth-provider';
 import { useCallStore } from '@/features/call/store/call-store';
 import { currentUser } from '@/mocks';
+import { chatService } from '@/services/chat';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme';
 import type { Message } from '@/types';
 
@@ -50,13 +51,22 @@ export function ConversationScreen() {
   const loadMessages = useChatStore((state) => state.loadMessages);
   const loadConversations = useChatStore((state) => state.loadConversations);
   const sendMessage = useChatStore((state) => state.sendMessage);
+  const startRealtime = useChatStore((state) => state.startRealtime);
+  const setActiveConversation = useChatStore((state) => state.setActiveConversation);
+  const loadMoreMessages = useChatStore((state) => state.loadMoreMessages);
+  const hasMore = useChatStore((state) => Boolean(state.messagesCursor[id]));
+  const loadingMore = useChatStore((state) => Boolean(state.loadingMore[id]));
+
+  useEffect(() => startRealtime(), [startRealtime]);
 
   const startOutgoingCall = useCallStore((state) => state.startOutgoingCall);
   const startGroupCall = useCallStore((state) => state.startGroupCall);
 
   useEffect(() => {
+    setActiveConversation(id);
     void loadMessages(id);
-  }, [id, loadMessages]);
+    return () => setActiveConversation(null);
+  }, [id, loadMessages, setActiveConversation]);
 
   // Deep links open this screen without the inbox having loaded the list.
   useEffect(() => {
@@ -233,13 +243,32 @@ export function ConversationScreen() {
             ) : null
           }
           contentContainerStyle={styles.thread}
+          ListHeaderComponent={
+            hasMore ? (
+              <View style={styles.moreRow}>
+                <Button
+                  label={loadingMore ? 'Đang tải…' : 'Xem tin nhắn cũ hơn'}
+                  variant="ghost"
+                  loading={loadingMore}
+                  onPress={() => void loadMoreMessages(id)}
+                />
+              </View>
+            ) : undefined
+          }
           onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
           showsVerticalScrollIndicator={false}
         />
       )}
 
       <View style={{ paddingBottom: Math.max(insets.bottom, spacing.md) }}>
-        <ChatComposer onSend={handleSend} />
+        <ChatComposer
+          onSend={handleSend}
+          mediaDisabledReason={
+            chatService.isMock
+              ? undefined
+              : 'Máy chủ chưa hỗ trợ gửi ảnh và tin nhắn thoại. Hiện chỉ gửi được tin nhắn văn bản.'
+          }
+        />
       </View>
     </KeyboardAvoidingView>
   );
@@ -283,5 +312,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.lg,
   },
+  moreRow: { alignItems: 'center', paddingBottom: spacing.sm },
   center: { flex: 1, justifyContent: 'center', paddingHorizontal: spacing.xxl },
 });

@@ -36,10 +36,15 @@ export function InboxScreen() {
   const friends = useChatStore((state) => state.friends);
   const loadConversations = useChatStore((state) => state.loadConversations);
   const createConversation = useChatStore((state) => state.createConversation);
+  const startRealtime = useChatStore((state) => state.startRealtime);
+  const loadFriends = useChatStore((state) => state.loadFriends);
+
+  useEffect(() => startRealtime(), [startRealtime]);
 
   useEffect(() => {
+    void loadFriends();
     void loadConversations();
-  }, [loadConversations]);
+  }, [loadFriends, loadConversations]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('vi');

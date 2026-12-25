@@ -24,12 +24,6 @@ import { ConversationAvatar } from './components/conversation-avatar';
 import { contentMaxWidth } from './layout';
 import { useChatStore } from './use-chat-store';
 
-const MEDIA_PREVIEW = [
-  { id: 'm1', color: colors.lilac },
-  { id: 'm2', color: colors.sky },
-  { id: 'm3', color: colors.peach },
-] as const;
-
 export function ConversationInfoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
@@ -40,12 +34,20 @@ export function ConversationInfoScreen() {
   const loadConversations = useChatStore((state) => state.loadConversations);
   const setMuted = useChatStore((state) => state.setMuted);
   const leaveConversation = useChatStore((state) => state.leaveConversation);
+  const removeConversation = useChatStore((state) => state.removeConversation);
   const addMembers = useChatStore((state) => state.addMembers);
   const startGroupCall = useCallStore((state) => state.startGroupCall);
   const startOutgoingCall = useCallStore((state) => state.startOutgoingCall);
   const [inviteVisible, setInviteVisible] = useState(false);
   const [pendingAction, setPendingAction] = useState<'leave' | 'block' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // The backend has no media endpoint, so this lists what the thread already loaded.
+  const loadedMessages = useChatStore((state) => state.messages[id]);
+  const media = useMemo(
+    () => (loadedMessages ?? []).filter((message) => message.mediaUrl),
+    [loadedMessages],
+  );
 
   // Deep links open this screen without the inbox having loaded the list.
   useEffect(() => {
@@ -67,16 +69,23 @@ export function ConversationInfoScreen() {
   async function handleLeave() {
     if (!conversation) return;
     setPendingAction(null);
-    await leaveConversation(conversation.id);
-    router.replace('/chats');
+    setActionError(null);
+    try {
+      await leaveConversation(conversation.id);
+      router.replace('/chats');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không rời hội thoại được.');
+    }
   }
 
   async function handleBlock() {
     if (!peer) return;
     setPendingAction(null);
+    setActionError(null);
     try {
       await contactService.block(peer.id);
-      await leaveConversation(conversation!.id);
+      // Blocking is a backend change; the 1:1 thread itself cannot be deleted.
+      removeConversation(conversation!.id);
       router.replace('/chats');
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không chặn được người dùng này.');
@@ -179,16 +188,17 @@ export function ConversationInfoScreen() {
         <Card style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Ảnh, video & tệp</Text>
-            <Text style={styles.sectionLink}>Xem tất cả</Text>
+            {media.length > 0 && <Text style={styles.sectionLink}>{media.length} mục</Text>}
           </View>
-          <View style={styles.mediaRow}>
-            {MEDIA_PREVIEW.map((item) => (
-              <View key={item.id} style={[styles.media, { backgroundColor: item.color }]} />
-            ))}
-            <View style={[styles.media, styles.mediaMore]}>
-              <Text style={styles.mediaMoreLabel}>+24</Text>
+          {media.length === 0 ? (
+            <Text style={styles.rowDescription}>Chưa có ảnh hay tệp nào trong hội thoại này.</Text>
+          ) : (
+            <View style={styles.mediaRow}>
+              {media.slice(0, 4).map((item) => (
+                <View key={item.id} style={[styles.media, { backgroundColor: item.mediaColor }]} />
+              ))}
             </View>
-          </View>
+          )}
         </Card>
 
         <Card style={styles.section}>

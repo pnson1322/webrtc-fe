@@ -36,7 +36,13 @@ export type CallKind = 'voice' | 'video';
 
 /** Latest summary of a direct or group thread for inbox display. */
 export interface Conversation {
+  /**
+   * Direct chats use the other member's user id and groups use the group id,
+   * which is exactly what the backend needs to address the chat.
+   */
   id: string;
+  /** Set for group chats: the backend group id. */
+  groupId?: string;
   type: 'direct' | 'group';
   title: string;
   members: User[];

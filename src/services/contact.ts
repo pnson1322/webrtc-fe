@@ -6,7 +6,9 @@ import type { BlockedUser, FriendRequest, User } from '@/types';
 
 import { authService, isApiAuthEnabled } from './auth';
 import { authenticatedApiClient } from './authenticated-api-client';
-import { notImplemented } from './not-implemented';
+import { chatApi, type ApiFriendRequest, type ApiSearchResult } from './chat-api';
+import { getSessionUser } from './session-user';
+import { toUserSummary, type ApiUserSummaryLike } from './user-mapper';
 
 export interface ContactService {
   listFriends(): Promise<User[]>;
@@ -77,6 +79,104 @@ async function saveBlockDate(userId: string, date?: string) {
   }
 }
 
+/** FriendRequest rows need a from/to pair; the API only returns the other person. */
+async function toFriendRequest(
+  request: ApiFriendRequest,
+  direction: 'incoming' | 'outgoing',
+): Promise<FriendRequest> {
+  const self = await getSessionUser();
+  const other: User = {
+    id: request.id,
+    username: request.username,
+    displayName: request.displayName,
+    avatarColor: getAvatarColor(request.id),
+    isOnline: false,
+  };
+  return {
+    id: request.id,
+    from: direction === 'incoming' ? other : self,
+    to: direction === 'incoming' ? self : other,
+    // The API does not count mutual friends.
+    mutualCount: 0,
+    createdAt: request.since,
+    status: 'pending',
+  };
+}
+
+const apiContacts = {
+  async listFriends(): Promise<User[]> {
+    const friends = new Map<string, ApiUserSummaryLike>();
+    let totalPages = 1;
+    for (let page = 1; page <= totalPages; page += 1) {
+      const response = await chatApi.listFriends({ page, limit: 50 });
+      for (const friend of response.items) friends.set(friend.id, friend);
+      totalPages = response.totalPages;
+    }
+    return [...friends.values()].map(toUserSummary);
+  },
+
+  async listRequests(): Promise<FriendRequest[]> {
+    const response = await authenticatedApiClient.request<{
+      data: ApiFriendRequest[];
+    }>('/api/friends/requests?direction=incoming');
+    return Promise.all(response.data.map((request) => toFriendRequest(request, 'incoming')));
+  },
+
+  async searchUsers(query: string): Promise<User[]> {
+    if (query.trim().length < 2) return [];
+    const results: ApiSearchResult[] = await chatApi.searchUsers(query.trim());
+    return results.map(toUserSummary);
+  },
+
+  async sendRequest(userId: string): Promise<FriendRequest> {
+    await authenticatedApiClient.requestData<null>(
+      `/api/friends/requests/${encodeURIComponent(userId)}`,
+      { method: 'POST' },
+    );
+    const self = await getSessionUser();
+    const target =
+      mockUsers.find(({ id }) => id === userId) ??
+      ({
+        id: userId,
+        username: userId,
+        displayName: 'Người dùng',
+        avatarColor: getAvatarColor(userId),
+        isOnline: false,
+      } as User);
+    return {
+      id: userId,
+      from: self,
+      to: target,
+      mutualCount: 0,
+      createdAt: new Date().toISOString(),
+      status: 'pending',
+    };
+  },
+
+  async respondRequest(requestId: string, status: 'accepted' | 'declined'): Promise<FriendRequest> {
+    const action = status === 'accepted' ? 'accept' : 'decline';
+    await authenticatedApiClient.requestData<null>(
+      `/api/friends/requests/${encodeURIComponent(requestId)}/${action}`,
+      { method: 'POST' },
+    );
+    const self = await getSessionUser();
+    return {
+      id: requestId,
+      from: {
+        id: requestId,
+        username: requestId,
+        displayName: 'Người dùng',
+        avatarColor: getAvatarColor(requestId),
+        isOnline: false,
+      },
+      to: self,
+      mutualCount: 0,
+      createdAt: new Date().toISOString(),
+      status,
+    };
+  },
+};
+
 const apiBlocks = {
   async listBlocked(): Promise<BlockedUser[]> {
     const users = new Map<string, ApiUserSummary>();
@@ -135,21 +235,46 @@ const mockBlocks: typeof apiBlocks = {
   },
 };
 
-export const contactService: ContactService = {
+const mockContacts = {
   async listFriends() {
-    return notImplemented('contactService.listFriends');
+    return mockUsers.slice(0, 4);
   },
   async listRequests() {
-    return notImplemented('contactService.listRequests');
+    return [];
   },
-  async searchUsers() {
-    return notImplemented('contactService.searchUsers');
+  async searchUsers(query: string) {
+    const needle = query.trim().toLocaleLowerCase('vi');
+    if (!needle) return mockUsers;
+    return mockUsers.filter(
+      (user) =>
+        user.displayName.toLocaleLowerCase('vi').includes(needle) ||
+        user.username.toLocaleLowerCase('vi').includes(needle),
+    );
   },
-  async sendRequest() {
-    return notImplemented('contactService.sendRequest');
+  async sendRequest(userId: string) {
+    const target = mockUsers.find(({ id }) => id === userId);
+    if (!target) throw new Error('Không tìm thấy người dùng.');
+    return {
+      id: `request-${Date.now()}`,
+      from: await getSessionUser(),
+      to: target,
+      mutualCount: 0,
+      createdAt: new Date().toISOString(),
+      status: 'pending' as const,
+    };
   },
-  async respondRequest() {
-    return notImplemented('contactService.respondRequest');
+  async respondRequest(requestId: string, status: 'accepted' | 'declined') {
+    return {
+      id: requestId,
+      from: mockUsers[0],
+      to: await getSessionUser(),
+      mutualCount: 0,
+      createdAt: new Date().toISOString(),
+      status,
+    };
   },
-  ...(isApiAuthEnabled ? apiBlocks : mockBlocks),
+};
+
+export const contactService: ContactService = {
+  ...(isApiAuthEnabled ? { ...apiContacts, ...apiBlocks } : { ...mockContacts, ...mockBlocks }),
 };
