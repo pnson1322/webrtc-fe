@@ -36,7 +36,13 @@ export type CallKind = 'voice' | 'video';
 
 /** Latest summary of a direct or group thread for inbox display. */
 export interface Conversation {
+  /**
+   * Direct chats use the other member's user id and groups use the group id,
+   * which is exactly what the backend needs to address the chat.
+   */
   id: string;
+  /** Set for group chats: the backend group id. */
+  groupId?: string;
   type: 'direct' | 'group';
   title: string;
   members: User[];
@@ -50,6 +56,10 @@ export interface Conversation {
     participantCount: number;
     startedAt: IsoDateTime;
   };
+  /** Local mute preference. The backend does not expose it yet. */
+  muted?: boolean;
+  /** Members allowed to manage the conversation. Pending backend support. */
+  adminIds?: string[];
 }
 
 /** A single conversation event. Optional content fields depend on the message type. */
@@ -60,10 +70,12 @@ export interface Message {
   type: 'text' | 'image' | 'voice' | 'call_log' | 'system';
   text?: string;
   mediaUrl?: string;
+  /** Solid color shown while a media message has no downloaded preview. */
+  mediaColor?: string;
   /** Length of voice media or a logged call, in seconds. */
   durationSec?: number;
   createdAt: IsoDateTime;
-  status: 'sending' | 'sent' | 'delivered' | 'seen';
+  status: 'sending' | 'sent' | 'delivered' | 'seen' | 'failed';
 }
 
 /** A historical call, with direction relative to the current user. */

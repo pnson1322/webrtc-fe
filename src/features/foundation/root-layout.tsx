@@ -77,6 +77,7 @@ function AppStack() {
           <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
           <Stack.Screen name="chat/[id]/index" options={{ title: 'Khung chat' }} />
           <Stack.Screen name="chat/[id]/info" options={{ title: 'Thông tin hội thoại' }} />
+          <Stack.Screen name="chat/[id]/search" options={{ title: 'Tìm tin nhắn' }} />
           <Stack.Screen name="chat/new" options={{ title: 'Trò chuyện mới' }} />
           <Stack.Screen name="user-search" options={{ title: 'Tìm kiếm người dùng' }} />
           <Stack.Screen name="profile/edit" options={{ title: 'Chỉnh sửa hồ sơ' }} />

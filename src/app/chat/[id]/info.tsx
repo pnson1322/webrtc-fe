@@ -1,1 +1,1 @@
-export { ConversationInfoScreen as default } from '@/features/chat/screens';
+export { ConversationInfoScreen as default } from '@/features/chat';
