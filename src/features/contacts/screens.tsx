@@ -9,6 +9,7 @@ import Phone from 'lucide-react-native/icons/phone';
 import Search from 'lucide-react-native/icons/search';
 import SearchX from 'lucide-react-native/icons/search-x';
 import UserPlus from 'lucide-react-native/icons/user-plus';
+import UserRoundX from 'lucide-react-native/icons/user-round-x';
 import X from 'lucide-react-native/icons/x';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -24,6 +25,7 @@ import { Avatar, Badge, Button, Card, EmptyState, ScreenContainer } from '@/comp
 import { formatLastSeen } from '@/features/chat/format';
 import { contentMaxWidth } from '@/features/chat/layout';
 import { useCallStore } from '@/features/call/store/call-store';
+import { ConfirmSheet } from '@/features/chat/components/confirm-sheet';
 import { useChatStore } from '@/features/chat/use-chat-store';
 import {
   contactService,
@@ -128,6 +130,8 @@ export function ContactsScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
+  /** Người đang chờ xác nhận chặn; chặn hủy luôn kết bạn và lời mời. */
+  const [pendingBlock, setPendingBlock] = useState<User | null>(null);
 
   const createConversation = useChatStore((state) => state.createConversation);
   const loadFriendStrip = useChatStore((state) => state.loadFriends);
@@ -242,6 +246,28 @@ export function ContactsScreen() {
     }
   }
 
+  async function handleBlock() {
+    const person = pendingBlock;
+    if (!person) return;
+    setPendingBlock(null);
+    setBusy(person.id, true);
+    setError(null);
+    try {
+      await contactService.block(person.id);
+      // Optimistically drop them, then resync from the backend (blocking also
+      // ends the friendship/requests, and unblocking will not restore them).
+      setFriends((previous) => previous.filter((friend) => friend.id !== person.id));
+      setRequests((previous) =>
+        previous.filter((request) => request.from.id !== person.id),
+      );
+      await Promise.all([load(), loadFriendStrip()]);
+    } catch (blockError) {
+      setError(errorMessage(blockError));
+    } finally {
+      setBusy(person.id, false);
+    }
+  }
+
   return (
     <ScreenContainer scroll contentStyle={styles.scrollContent}>
       <View style={styles.inner}>
@@ -312,6 +338,12 @@ export function ContactsScreen() {
                         onPress={() => void respond(request, 'declined')}
                         icon={<X size={18} color={colors.text} />}
                       />
+                      <CircleButton
+                        label={`Chặn ${person.displayName}`}
+                        disabled={busy}
+                        onPress={() => setPendingBlock(person)}
+                        icon={<UserRoundX size={18} color={colors.coralSoft} />}
+                      />
                     </View>
                   );
                 })}
@@ -370,6 +402,12 @@ export function ContactsScreen() {
                           onPress={() => void callFriend(friend)}
                           icon={<Phone size={20} color={colors.lime} />}
                         />
+                        <CircleButton
+                          label={`Chặn ${friend.displayName}`}
+                          disabled={busy}
+                          onPress={() => setPendingBlock(friend)}
+                          icon={<UserRoundX size={18} color={colors.coralSoft} />}
+                        />
                       </View>
                     );
                   })}
@@ -379,6 +417,14 @@ export function ContactsScreen() {
           </>
         )}
       </View>
+      <ConfirmSheet
+        visible={pendingBlock !== null}
+        title={`Chặn ${pendingBlock?.displayName ?? ''}?`}
+        description="Người này sẽ không thể nhắn tin hay gọi cho bạn. Việc chặn sẽ hủy kết bạn và các lời mời giữa hai người; bỏ chặn sau này cũng không khôi phục lại."
+        confirmLabel="Chặn"
+        onCancel={() => setPendingBlock(null)}
+        onConfirm={() => void handleBlock()}
+      />
     </ScreenContainer>
   );
 }
@@ -397,6 +443,8 @@ export function UserSearchScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [copied, setCopied] = useState(false);
+  /** Người đang chờ xác nhận chặn; chặn hủy luôn kết bạn và lời mời. */
+  const [pendingBlock, setPendingBlock] = useState<User | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const createConversation = useChatStore((state) => state.createConversation);
@@ -488,6 +536,25 @@ export function UserSearchScreen() {
     }
   }
 
+  /** Chặn hủy luôn kết bạn/lời mời nên người bị chặn biến mất khỏi kết quả. */
+  async function handleBlock() {
+    const person = pendingBlock;
+    if (!person) return;
+    setPendingBlock(null);
+    setBusy(person.id, true);
+    setError(null);
+    try {
+      await contactService.block(person.id);
+      setResults((previous) =>
+        previous?.filter((result) => result.user.id !== person.id) ?? previous,
+      );
+    } catch (blockError) {
+      setError(errorMessage(blockError));
+    } finally {
+      setBusy(person.id, false);
+    }
+  }
+
   async function respondToRequest(user: User, status: 'accepted' | 'declined') {
     setBusy(user.id, true);
     setError(null);
@@ -529,27 +596,41 @@ export function UserSearchScreen() {
   function renderAction(result: ContactSearchResult) {
     const { user, relationship } = result;
     const busy = busyIds.has(user.id);
+    const blockButton = (
+      <CircleButton
+        label={`Chặn ${user.displayName}`}
+        disabled={busy}
+        onPress={() => setPendingBlock(user)}
+        icon={<UserRoundX size={16} color={colors.coralSoft} />}
+      />
+    );
     switch (relationship) {
       case 'friends':
         return (
-          <PillButton
-            label="Nhắn tin"
-            variant="surface"
-            loading={busy}
-            disabled={busy}
-            onPress={() => void messageUser(user)}
-          />
+          <>
+            <PillButton
+              label="Nhắn tin"
+              variant="surface"
+              loading={busy}
+              disabled={busy}
+              onPress={() => void messageUser(user)}
+            />
+            {blockButton}
+          </>
         );
       case 'request_sent':
         return (
-          <PillButton
-            label="Đã gửi"
-            variant="dim"
-            icon={<Check size={15} color={colors.lime} />}
-            loading={busy}
-            disabled={busy}
-            onPress={() => void cancelRequest(user)}
-          />
+          <>
+            <PillButton
+              label="Đã gửi"
+              variant="dim"
+              icon={<Check size={15} color={colors.lime} />}
+              loading={busy}
+              disabled={busy}
+              onPress={() => void cancelRequest(user)}
+            />
+            {blockButton}
+          </>
         );
       case 'request_received':
         return (
@@ -566,17 +647,21 @@ export function UserSearchScreen() {
               onPress={() => void respondToRequest(user, 'declined')}
               icon={<X size={16} color={colors.text} />}
             />
+            {blockButton}
           </View>
         );
       default:
         return (
-          <PillButton
-            label="Kết bạn"
-            icon={<UserPlus size={15} color={colors.onLime} />}
-            loading={busy}
-            disabled={busy}
-            onPress={() => void sendRequest(user)}
-          />
+          <>
+            <PillButton
+              label="Kết bạn"
+              icon={<UserPlus size={15} color={colors.onLime} />}
+              loading={busy}
+              disabled={busy}
+              onPress={() => void sendRequest(user)}
+            />
+            {blockButton}
+          </>
         );
     }
   }
@@ -706,6 +791,14 @@ export function UserSearchScreen() {
           />
         )}
       </View>
+      <ConfirmSheet
+        visible={pendingBlock !== null}
+        title={`Chặn ${pendingBlock?.displayName ?? ''}?`}
+        description="Người này sẽ không thể nhắn tin hay gọi cho bạn. Việc chặn sẽ hủy kết bạn và các lời mời giữa hai người; bỏ chặn sau này cũng không khôi phục lại."
+        confirmLabel="Chặn"
+        onCancel={() => setPendingBlock(null)}
+        onConfirm={() => void handleBlock()}
+      />
     </ScreenContainer>
   );
 }
