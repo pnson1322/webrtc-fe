@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { router, type Href } from 'expo-router';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import type { PropsWithChildren, ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Card, IconButton, ScreenContainer } from '@/components/ui';
@@ -36,10 +36,7 @@ export function SettingsPage({
   const insets = useSafeAreaInsets();
   const backTitle = compactTitle ? typography.heading : typography.title;
   return (
-    <KeyboardAvoidingView
-      style={styles.page}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardAvoidingView style={styles.page} behavior="padding">
       <View
         style={[
           styles.header,

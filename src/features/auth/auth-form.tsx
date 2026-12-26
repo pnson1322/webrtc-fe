@@ -73,10 +73,7 @@ export function AuthPage({
 }: PropsWithChildren<{ top?: number; bottom?: number }>) {
   const insets = useSafeAreaInsets();
   return (
-    <KeyboardAvoidingView
-      style={styles.keyboard}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardAvoidingView style={styles.keyboard} behavior="padding">
       <ScreenContainer
         scroll
         edges={['left', 'right']}
