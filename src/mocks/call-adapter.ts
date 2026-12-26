@@ -203,10 +203,6 @@ export const mockCallAdapter: CallService = {
     if (record) record.screenSharing = false;
   },
 
-  async inviteParticipants() {
-    await wait(LATENCY_MS);
-  },
-
   async submitFeedback(callId, feedback) {
     await wait(LATENCY_MS);
     feedbackStore.set(callId, feedback);

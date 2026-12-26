@@ -12,6 +12,8 @@ import { Platform } from 'react-native';
 
 import type { CallKind } from '@/types';
 
+import { callAudioSession } from './call-audio-session';
+
 export interface LiveKitParticipantSnapshot {
   identity: string;
   name: string;
@@ -26,28 +28,6 @@ export type LiveKitConnectionStatus = 'disconnected' | 'connected' | 'reconnecti
 
 type ParticipantsListener = (participants: LiveKitParticipantSnapshot[]) => void;
 type ConnectionListener = (status: LiveKitConnectionStatus) => void;
-
-let globalsRegistered = false;
-
-/**
- * Registers LiveKit React Native WebRTC globals lazily on native platforms.
- * Guarded so Expo Go (without native modules) does not crash on import.
- */
-function ensureNativeLiveKitGlobals(): void {
-  if (Platform.OS === 'web' || globalsRegistered) return;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const livekitRn = require('@livekit/react-native') as {
-      registerGlobals?: () => void;
-    };
-    if (typeof livekitRn?.registerGlobals === 'function') {
-      livekitRn.registerGlobals();
-      globalsRegistered = true;
-    }
-  } catch {
-    // Native LiveKit module is unavailable in Expo Go.
-  }
-}
 
 function wrapVideoTrackAsStream(track: unknown): unknown {
   if (!track || typeof track !== 'object') return null;
@@ -143,7 +123,7 @@ class LiveKitGroupEngine {
    */
   async connect(url: string, token: string, kind: CallKind): Promise<void> {
     await this.disconnect();
-    ensureNativeLiveKitGlobals();
+    callAudioSession.ensureNativeWebRtcGlobals();
 
     const room = new Room({
       adaptiveStream: true,
@@ -231,6 +211,7 @@ class LiveKitGroupEngine {
     this.remoteAudioElements.forEach((el) => {
       el.muted = onHold;
     });
+    this.applyRemoteHoldState();
     if (!this.room) return;
     await this.room.localParticipant.setMicrophoneEnabled(!onHold && this.micEnabled);
     await this.room.localParticipant.setCameraEnabled(!onHold && this.cameraEnabled);
@@ -267,6 +248,10 @@ class LiveKitGroupEngine {
       (track: RemoteTrack, publication: RemoteTrackPublication) => {
         if (this.room !== room) return;
         this.attachRemoteWebAudioTrack(track, publication.trackSid);
+        if (track.kind === Track.Kind.Audio) {
+          this.applyRemoteHoldState();
+          void callAudioSession.reassertCurrentRoute();
+        }
         this.emitParticipants();
       },
     );
@@ -339,6 +324,20 @@ class LiveKitGroupEngine {
       el.remove();
     });
     this.remoteAudioElements.clear();
+  }
+
+  private applyRemoteHoldState(): void {
+    this.room?.remoteParticipants.forEach((participant) => {
+      participant.audioTrackPublications.forEach((pub) => {
+        const rawTrack = pub.track?.mediaStreamTrack as
+          | (MediaStreamTrack & { _setVolume?: (volume: number) => void })
+          | undefined;
+        if (rawTrack) {
+          rawTrack.enabled = !this.onHold;
+          rawTrack._setVolume?.(this.onHold ? 0 : 1.0);
+        }
+      });
+    });
   }
 
   private emitParticipants(): void {

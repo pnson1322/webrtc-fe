@@ -26,12 +26,14 @@ export interface CallFeedbackInput {
 
 export interface StartCallOptions {
   isGroup?: boolean;
+  speakerOn?: boolean;
 }
 
 export interface AcceptCallOptions {
   isGroup?: boolean;
   kind?: CallKind;
   conversationId?: string;
+  speakerOn?: boolean;
 }
 
 export interface DeclineCallOptions {
@@ -58,7 +60,6 @@ export interface CallService {
   downgradeToVoice(callId: string): Promise<void>;
   startScreenShare(callId: string): Promise<void>;
   stopScreenShare(callId: string): Promise<void>;
-  inviteParticipants(callId: string, userIds: string[]): Promise<void>;
   submitFeedback(callId: string, feedback: CallFeedbackInput): Promise<void>;
   getCallHistory(): Promise<CallLog[]>;
 }
@@ -139,10 +140,6 @@ export const callService: CallService = {
   async stopScreenShare(callId) {
     const adapter = await resolveAdapter();
     return adapter.stopScreenShare(callId);
-  },
-  async inviteParticipants(callId, userIds) {
-    const adapter = await resolveAdapter();
-    return adapter.inviteParticipants(callId, userIds);
   },
   async submitFeedback(callId, feedback) {
     const adapter = await resolveAdapter();

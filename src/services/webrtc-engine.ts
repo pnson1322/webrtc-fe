@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 
 import type { AppSettings, CallKind } from '@/types';
 
+import { callAudioSession } from './call-audio-session';
 import type { IceCandidateJson } from './calls-socket';
 import {
   buildMediaConstraints,
@@ -56,6 +57,7 @@ interface MinimalTrack {
   onended: (() => void) | null;
   getSettings?: () => { width?: number; height?: number };
   _switchCamera?: () => void;
+  _setVolume?: (volume: number) => void;
 }
 
 interface MinimalMediaStream {
@@ -155,6 +157,7 @@ function getNativeWebRtcRuntime(): NativeWebRtcRuntime | null {
   if (cachedNativeRuntime !== undefined) return cachedNativeRuntime;
 
   try {
+    callAudioSession.ensureNativeWebRtcGlobals();
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('@livekit/react-native-webrtc') as NativeWebRtcRuntime;
     if (mod && typeof mod.RTCPeerConnection === 'function' && mod.mediaDevices) {
@@ -267,6 +270,7 @@ class WebRtcEngine {
   private cameraOn = false;
   private onHold = false;
   private mockPhaseTick = 0;
+  private lastStatsAudioLevel = 0;
 
   getCapabilities(): WebRtcCapabilities {
     const base = detectWebRtcCapabilities();
@@ -401,7 +405,9 @@ class WebRtcEngine {
       const incoming = event.streams?.[0];
       if (incoming) {
         this.remoteStream = incoming;
+        this.applyRemoteTrackHoldState(incoming);
         this.attachRemoteWebAudio(incoming);
+        void callAudioSession.reassertCurrentRoute();
         this.emitStreamChange();
         return;
       }
@@ -411,7 +417,9 @@ class WebRtcEngine {
         this.remoteStream = this.combineTracks(
           hasTrack ? existingTracks : [...existingTracks, event.track],
         );
+        this.applyRemoteTrackHoldState(this.remoteStream);
         this.attachRemoteWebAudio(this.remoteStream);
+        void callAudioSession.reassertCurrentRoute();
         this.emitStreamChange();
       }
     };
@@ -648,6 +656,7 @@ class WebRtcEngine {
     if (this.remoteAudioEl) {
       this.remoteAudioEl.muted = onHold;
     }
+    this.applyRemoteTrackHoldState(this.remoteStream);
     if (this.localStream) {
       for (const track of this.localStream.getAudioTracks()) {
         track.enabled = !onHold && this.micOn;
@@ -740,6 +749,7 @@ class WebRtcEngine {
       this.localStream = null;
     }
     this.remoteStream = null;
+    this.lastStatsAudioLevel = 0;
     this.attachRemoteWebAudio(null);
     this.closePeersOnly();
     if (this.audioContext) {
@@ -905,8 +915,9 @@ class WebRtcEngine {
   }
 
   private readAudioLevel(): number {
-    if (!this.micOn || this.onHold) return 0;
+    if (this.onHold) return 0;
     if (this.analyser) {
+      if (!this.micOn) return 0;
       const buffer = new Uint8Array(this.analyser.frequencyBinCount);
       this.analyser.getByteTimeDomainData(buffer);
       let peak = 0;
@@ -916,9 +927,21 @@ class WebRtcEngine {
       }
       return Math.min(1, peak * 2.4);
     }
+    if (this.peerPc || this.senderPc) {
+      return this.micOn ? this.lastStatsAudioLevel : 0;
+    }
+    if (!this.micOn) return 0;
     this.mockPhaseTick += 1;
     const wave = 0.48 + 0.36 * Math.sin(this.mockPhaseTick * 0.9);
     return Math.max(0.15, Math.min(0.95, wave));
+  }
+
+  private applyRemoteTrackHoldState(stream: MinimalMediaStream | null): void {
+    if (!stream) return;
+    for (const track of stream.getAudioTracks()) {
+      track.enabled = !this.onHold;
+      track._setVolume?.(this.onHold ? 0 : 1.0);
+    }
   }
 
   private async collectStatsSnapshot(): Promise<WebRtcStatsSnapshot> {
@@ -935,9 +958,19 @@ class WebRtcEngine {
         const report = await statsPc.getStats();
         let selectedLocalCandidateId: string | null = null;
         let selectedRemoteCandidateId: string | null = null;
+        let detectedAudioLevel = 0;
         const candidateTypes = new Map<string, string>();
 
         report.forEach((stat) => {
+          if (
+            typeof stat.audioLevel === 'number' &&
+            ((stat.type === 'media-source' && stat.kind === 'audio' && this.micOn && !this.onHold) ||
+              (stat.type === 'inbound-rtp' && stat.kind === 'audio' && !this.onHold))
+          ) {
+            if (stat.audioLevel > detectedAudioLevel) {
+              detectedAudioLevel = stat.audioLevel;
+            }
+          }
           if (
             (stat.type === 'local-candidate' || stat.type === 'remote-candidate') &&
             typeof stat.id === 'string' &&
@@ -970,6 +1003,8 @@ class WebRtcEngine {
             }
           }
         });
+
+        this.lastStatsAudioLevel = Math.min(1, detectedAudioLevel * 3.2);
 
         if (this.activeTransport !== 'sfu' && (selectedLocalCandidateId || selectedRemoteCandidateId)) {
           const localType = selectedLocalCandidateId

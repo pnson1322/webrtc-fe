@@ -9,6 +9,9 @@ import type {
   CallFeedbackInput,
   CallService,
 } from './call';
+import { callAudioSession } from './call-audio-session';
+import { callNotificationsService } from './call-notifications';
+import { callRingtoneService } from './call-ringtone';
 import { callsApi, fromBackendCallType, toBackendCallType } from './calls-api';
 import { CallSocketError, callsSocketClient } from './calls-socket';
 import { liveKitGroupEngine } from './livekit-group-engine';
@@ -59,170 +62,190 @@ function attachP2pSignalingListeners(ctx: RealCallContext): void {
       void webRtcEngine.createAndSendOffer();
     });
 
-    const unsubAnswer = callsSocketClient.onAnswer((event) => {
-      if (event.callId !== ctx.callId) return;
-      void webRtcEngine.handleRemoteAnswer(event.callId, event.sdp);
-    });
-
     const unsubResumed = callsSocketClient.onCallResumed((event) => {
       if (event.callId !== ctx.callId) return;
       // Only the caller restarts ICE after a resume to prevent glare.
       void webRtcEngine.createAndSendOffer({ iceRestart: true });
     });
 
-    ctx.unsubscribers.push(unsubAccepted, unsubAnswer, unsubResumed);
-  } else {
-    const unsubOffer = callsSocketClient.onOffer((event) => {
-      if (event.callId !== ctx.callId) return;
-      void webRtcEngine.handleRemoteOffer(event.callId, event.sdp);
-    });
-
-    ctx.unsubscribers.push(unsubOffer);
+    ctx.unsubscribers.push(unsubAccepted, unsubResumed);
   }
+
+  // Both sides listen for offer & answer so either peer can upgrade voice -> video (renegotiation).
+  const unsubOffer = callsSocketClient.onOffer((event) => {
+    if (event.callId !== ctx.callId) return;
+    void webRtcEngine.handleRemoteOffer(event.callId, event.sdp);
+  });
+
+  const unsubAnswer = callsSocketClient.onAnswer((event) => {
+    if (event.callId !== ctx.callId) return;
+    void webRtcEngine.handleRemoteAnswer(event.callId, event.sdp);
+  });
 
   const unsubIce = callsSocketClient.onIceCandidate((event) => {
     if (event.callId !== ctx.callId) return;
     void webRtcEngine.addRemoteIceCandidate(event.callId, event.candidate);
   });
 
-  ctx.unsubscribers.push(unsubIce);
+  ctx.unsubscribers.push(unsubOffer, unsubAnswer, unsubIce);
 }
 
 export const realCallAdapter: CallService = {
   async startCall(conversationId, kind, options): Promise<ActiveCall> {
+    callRingtoneService.stop();
     clearActiveContext();
     await webRtcEngine.dispose();
     await liveKitGroupEngine.disconnect();
+    await callAudioSession.startCallAudioSession(options?.speakerOn ?? true);
 
-    if (!callsSocketClient.isConnected()) {
-      await callsSocketClient.connect();
-    }
-
-    const isGroup = Boolean(options?.isGroup);
-    if (isGroup) {
-      let creds;
-      try {
-        creds = await callsSocketClient.startGroupCall(
-          conversationId,
-          toBackendCallType(kind),
-        );
-      } catch (error) {
-        if (error instanceof CallSocketError && error.code === 'call_in_progress') {
-          creds = await callsSocketClient.joinGroupCall(conversationId);
-        } else {
-          throw error;
-        }
+    try {
+      if (!callsSocketClient.isConnected()) {
+        await callsSocketClient.connect();
       }
 
-      await liveKitGroupEngine.connect(creds.url, creds.token, kind);
-      activeContext = {
-        callId: creds.callId,
+      const isGroup = Boolean(options?.isGroup);
+      if (isGroup) {
+        let creds;
+        try {
+          creds = await callsSocketClient.startGroupCall(
+            conversationId,
+            toBackendCallType(kind),
+          );
+        } catch (error) {
+          if (error instanceof CallSocketError && error.code === 'call_in_progress') {
+            creds = await callsSocketClient.joinGroupCall(conversationId);
+          } else {
+            throw error;
+          }
+        }
+
+        await liveKitGroupEngine.connect(creds.url, creds.token, kind);
+        activeContext = {
+          callId: creds.callId,
+          conversationId,
+          kind,
+          isGroup: true,
+          isCaller: true,
+          micEnabled: true,
+          cameraEnabled: kind === 'video',
+          iceServers: [],
+          unsubscribers: [],
+        };
+        return { callId: creds.callId, conversationId, kind };
+      }
+
+      // 1:1 P2P caller sequence: fetch ICE servers -> acquire local media -> emit call:invite
+      const settings = useSettingsStore.getState().settings;
+      const iceServers = await callsApi.getIceServers();
+      const mediaResult = await webRtcEngine.prepareLocalMedia(kind, settings, 'front');
+      if (!mediaResult.ok && mediaResult.reason === 'permission-denied') {
+        throw new Error(mediaResult.message);
+      }
+
+      const { callId } = await callsSocketClient.invite(conversationId, toBackendCallType(kind));
+      const ctx: RealCallContext = {
+        callId,
         conversationId,
         kind,
-        isGroup: true,
+        isGroup: false,
         isCaller: true,
         micEnabled: true,
         cameraEnabled: kind === 'video',
-        iceServers: [],
+        iceServers,
         unsubscribers: [],
       };
-      return { callId: creds.callId, conversationId, kind };
+      activeContext = ctx;
+      attachP2pSignalingListeners(ctx);
+
+      return { callId, conversationId, kind };
+    } catch (error) {
+      await callAudioSession.stopCallAudioSession();
+      throw error;
     }
-
-    // 1:1 P2P caller sequence: fetch ICE servers -> acquire local media -> emit call:invite
-    const settings = useSettingsStore.getState().settings;
-    const iceServers = await callsApi.getIceServers();
-    const mediaResult = await webRtcEngine.prepareLocalMedia(kind, settings, 'front');
-    if (!mediaResult.ok && mediaResult.reason === 'permission-denied') {
-      throw new Error(mediaResult.message);
-    }
-
-    const { callId } = await callsSocketClient.invite(conversationId, toBackendCallType(kind));
-    const ctx: RealCallContext = {
-      callId,
-      conversationId,
-      kind,
-      isGroup: false,
-      isCaller: true,
-      micEnabled: true,
-      cameraEnabled: kind === 'video',
-      iceServers,
-      unsubscribers: [],
-    };
-    activeContext = ctx;
-    attachP2pSignalingListeners(ctx);
-
-    return { callId, conversationId, kind };
   },
 
   async acceptCall(callId, options): Promise<void> {
+    callRingtoneService.stop();
+    void callNotificationsService.dismissIncomingCallNotification();
+
     const isGroup = Boolean(options?.isGroup);
     const kind: CallKind = options?.kind ?? 'video';
     const conversationId = options?.conversationId ?? '';
 
-    if (isGroup) {
+    await callAudioSession.startCallAudioSession(options?.speakerOn ?? true);
+
+    try {
+      if (isGroup) {
+        clearActiveContext();
+        await webRtcEngine.dispose();
+        const creds = await callsSocketClient.joinGroupCall(conversationId);
+        await liveKitGroupEngine.connect(creds.url, creds.token, kind);
+        activeContext = {
+          callId: creds.callId,
+          conversationId,
+          kind,
+          isGroup: true,
+          isCaller: false,
+          micEnabled: true,
+          cameraEnabled: kind === 'video',
+          iceServers: [],
+          unsubscribers: [],
+        };
+        return;
+      }
+
+      // 1:1 P2P callee sequence: fetch ICE servers -> open media -> create RTCPeerConnection -> call:accept
       clearActiveContext();
-      await webRtcEngine.dispose();
-      const creds = await callsSocketClient.joinGroupCall(conversationId);
-      await liveKitGroupEngine.connect(creds.url, creds.token, kind);
-      activeContext = {
-        callId: creds.callId,
+      const settings = useSettingsStore.getState().settings;
+      const iceServers = await callsApi.getIceServers();
+      const mediaResult = await webRtcEngine.prepareLocalMedia(kind, settings, 'front');
+      if (!mediaResult.ok && mediaResult.reason === 'permission-denied') {
+        throw new Error(mediaResult.message);
+      }
+
+      const ctx: RealCallContext = {
+        callId,
         conversationId,
         kind,
-        isGroup: true,
+        isGroup: false,
         isCaller: false,
         micEnabled: true,
         cameraEnabled: kind === 'video',
-        iceServers: [],
+        iceServers,
         unsubscribers: [],
       };
-      return;
-    }
+      activeContext = ctx;
+      attachP2pSignalingListeners(ctx);
 
-    // 1:1 P2P callee sequence: fetch ICE servers -> open media -> create RTCPeerConnection -> call:accept
-    clearActiveContext();
-    const settings = useSettingsStore.getState().settings;
-    const iceServers = await callsApi.getIceServers();
-    const mediaResult = await webRtcEngine.prepareLocalMedia(kind, settings, 'front');
-    if (!mediaResult.ok && mediaResult.reason === 'permission-denied') {
-      throw new Error(mediaResult.message);
-    }
+      webRtcEngine.startP2pPeerConnection({
+        callId,
+        isCaller: false,
+        iceServers,
+        signaling: {
+          sendOffer: (id, sdp) => callsSocketClient.sendOffer(id, sdp),
+          sendAnswer: (id, sdp) => callsSocketClient.sendAnswer(id, sdp),
+          sendIceCandidate: (id, candidate) => callsSocketClient.sendIceCandidate(id, candidate),
+        },
+      });
 
-    const ctx: RealCallContext = {
-      callId,
-      conversationId,
-      kind,
-      isGroup: false,
-      isCaller: false,
-      micEnabled: true,
-      cameraEnabled: kind === 'video',
-      iceServers,
-      unsubscribers: [],
-    };
-    activeContext = ctx;
-    attachP2pSignalingListeners(ctx);
-
-    webRtcEngine.startP2pPeerConnection({
-      callId,
-      isCaller: false,
-      iceServers,
-      signaling: {
-        sendOffer: (id, sdp) => callsSocketClient.sendOffer(id, sdp),
-        sendAnswer: (id, sdp) => callsSocketClient.sendAnswer(id, sdp),
-        sendIceCandidate: (id, candidate) => callsSocketClient.sendIceCandidate(id, candidate),
-      },
-    });
-
-    await callsSocketClient.accept(callId);
-    if (kind === 'voice') {
-      await callsSocketClient.sendMediaState(callId, true, false).catch(() => {});
+      await callsSocketClient.accept(callId);
+      if (kind === 'voice') {
+        await callsSocketClient.sendMediaState(callId, true, false).catch(() => {});
+      }
+    } catch (error) {
+      await callAudioSession.stopCallAudioSession();
+      throw error;
     }
   },
 
   async declineCall(callId, options): Promise<void> {
+    callRingtoneService.stop();
+    void callNotificationsService.dismissIncomingCallNotification();
+
     const isGroup = Boolean(options?.isGroup);
     clearActiveContext();
     await webRtcEngine.dispose();
+    await callAudioSession.stopCallAudioSession();
 
     // Per backend rules, declining a group-call:started only silences locally; nothing is sent.
     if (!isGroup && callId) {
@@ -231,6 +254,9 @@ export const realCallAdapter: CallService = {
   },
 
   async endCall(callId, summary?: CallEndSummaryPayload): Promise<void> {
+    callRingtoneService.stop();
+    void callNotificationsService.dismissIncomingCallNotification();
+
     const ctx = activeContext;
     const isGroup = Boolean(summary?.isGroup ?? ctx?.isGroup);
     const wasRingingCaller = Boolean(
@@ -243,8 +269,11 @@ export const realCallAdapter: CallService = {
     if (isGroup) {
       // Leaving a LiveKit group call only disconnects from LiveKit.
       await liveKitGroupEngine.disconnect();
+      await callAudioSession.stopCallAudioSession();
       return;
     }
+
+    await callAudioSession.stopCallAudioSession();
 
     if (callId && callsSocketClient.isConnected()) {
       if (wasRingingCaller) {
@@ -301,8 +330,8 @@ export const realCallAdapter: CallService = {
     }
   },
 
-  async toggleSpeaker(): Promise<void> {
-    // Speaker routing is handled locally by the OS audio session.
+  async toggleSpeaker(_callId, enabled): Promise<void> {
+    await callAudioSession.setSpeakerOn(enabled);
   },
 
   async toggleHold(callId, onHold): Promise<void> {
@@ -360,10 +389,6 @@ export const realCallAdapter: CallService = {
 
   async stopScreenShare(): Promise<void> {
     // Handled locally by webRtcEngine.stopScreenShare() via track replacement.
-  },
-
-  async inviteParticipants(): Promise<void> {
-    // Backend group calls only operate on saved groups (groupId).
   },
 
   async submitFeedback(callId, feedback: CallFeedbackInput): Promise<void> {
