@@ -1,5 +1,13 @@
 import { env } from '@/config/env';
 
+import {
+  getApiAccess,
+  refreshApiAccess,
+  subscribeToApiSessionEnd,
+  type ApiAccess,
+} from './api-auth-service';
+import { isApiAuthEnabled } from './auth';
+import { SessionExpiredError } from './auth-contract';
 import { sessionStorage } from './session-storage';
 
 export interface AuthTokenPair {
@@ -29,8 +37,17 @@ type AuthExpiredListener = () => void;
 
 class CallTokenProvider {
   private memoryTokens: AuthTokenPair | null = null;
+  private lastApiAccess: ApiAccess | null = null;
   private inFlightRefresh: Promise<string | null> | null = null;
   private authExpiredListeners = new Set<AuthExpiredListener>();
+
+  constructor() {
+    subscribeToApiSessionEnd(() => {
+      this.memoryTokens = null;
+      this.lastApiAccess = null;
+      this.notifyAuthExpired();
+    });
+  }
 
   onAuthExpired(listener: AuthExpiredListener): () => void {
     this.authExpiredListeners.add(listener);
@@ -62,6 +79,7 @@ class CallTokenProvider {
 
   async clearTokens(): Promise<void> {
     this.memoryTokens = null;
+    this.lastApiAccess = null;
     const existing = await this.readRawSession();
     if (!existing) return;
     if (existing.token === MOCK_SESSION_TOKEN) return;
@@ -69,10 +87,23 @@ class CallTokenProvider {
   }
 
   getCachedAccessToken(): string | null {
-    return this.memoryTokens?.accessToken ?? null;
+    return this.memoryTokens?.accessToken ?? this.lastApiAccess?.accessToken ?? null;
   }
 
   async getAccessToken(): Promise<string | null> {
+    if (isApiAuthEnabled) {
+      try {
+        const access = await getApiAccess();
+        this.lastApiAccess = access;
+        this.memoryTokens = { accessToken: access.accessToken, refreshToken: '' };
+        return access.accessToken;
+      } catch {
+        this.lastApiAccess = null;
+        this.memoryTokens = null;
+        return null;
+      }
+    }
+
     if (this.memoryTokens?.accessToken) {
       return this.memoryTokens.accessToken;
     }
@@ -97,10 +128,21 @@ class CallTokenProvider {
 
   /**
    * Single-flight token refresh for POST /api/auth/refresh.
-   * Refresh tokens are single-use on the backend, so concurrent callers
-   * share the same in-flight promise.
+   * When live API auth is enabled, delegates to api-auth-service so REST and
+   * Socket.IO share a single single-use refresh token rotation.
    */
   async refreshAccessToken(): Promise<string | null> {
+    if (isApiAuthEnabled) {
+      if (this.inFlightRefresh) {
+        return this.inFlightRefresh;
+      }
+      const task = this.executeSharedRefresh().finally(() => {
+        this.inFlightRefresh = null;
+      });
+      this.inFlightRefresh = task;
+      return task;
+    }
+
     if (this.inFlightRefresh) {
       return this.inFlightRefresh;
     }
@@ -111,6 +153,23 @@ class CallTokenProvider {
 
     this.inFlightRefresh = task;
     return task;
+  }
+
+  private async executeSharedRefresh(): Promise<string | null> {
+    try {
+      const rejected = this.lastApiAccess ?? (await getApiAccess());
+      const renewed = await refreshApiAccess(rejected);
+      this.lastApiAccess = renewed;
+      this.memoryTokens = { accessToken: renewed.accessToken, refreshToken: '' };
+      return renewed.accessToken;
+    } catch (error) {
+      this.lastApiAccess = null;
+      this.memoryTokens = null;
+      if (error instanceof SessionExpiredError) {
+        this.notifyAuthExpired();
+      }
+      return null;
+    }
   }
 
   private async executeRefresh(): Promise<string | null> {
