@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react';
 
 import { env } from '@/config/env';
 import { useAuth } from '@/features/auth/auth-provider';
+import { callNotificationsService } from '@/services/call-notifications';
+import { callRingtoneService } from '@/services/call-ringtone';
 import { callTokenProvider } from '@/services/call-token-provider';
 import {
   callsApi,
@@ -81,6 +83,12 @@ export function CallSessionBridge() {
         kind: fromBackendCallType(event.type),
         selfUser: user ?? undefined,
       });
+      void callNotificationsService.presentIncomingCallNotificationIfBackgrounded({
+        callId: event.callId,
+        callerName: event.caller.displayName,
+        kind: fromBackendCallType(event.type),
+        isGroup: false,
+      });
       router.push('/call/incoming');
     });
 
@@ -97,11 +105,20 @@ export function CallSessionBridge() {
         kind: fromBackendCallType(event.type),
         selfUser: user ?? undefined,
       });
+      void callNotificationsService.presentIncomingCallNotificationIfBackgrounded({
+        callId: event.callId,
+        callerName: event.startedBy.displayName,
+        kind: fromBackendCallType(event.type),
+        isGroup: true,
+      });
       router.push('/call/incoming');
     });
 
     const unsubAccepted = callsSocketClient.onCallAccepted((event) => {
       const nextPhase = useCallStore.getState().markOutgoingAccepted(event.callId);
+      if (nextPhase) {
+        callRingtoneService.stop();
+      }
       if (nextPhase === 'video') router.replace('/call/video');
       else if (nextPhase === 'voice') router.replace('/call/voice');
       else if (nextPhase === 'group') router.replace('/call/group');
@@ -153,6 +170,18 @@ export function CallSessionBridge() {
       const store = useCallStore.getState();
       if (store.callId !== event.callId) return;
       store.setRemoteMediaState(event.audio, event.video);
+      if (!store.isGroup && event.video && store.phase === 'voice') {
+        store.promoteToVideoViewFromRemote();
+        router.replace('/call/video');
+      }
+    });
+
+    const unsubNotif = callNotificationsService.subscribeNotificationResponses((target) => {
+      if (target.type === 'incoming-call' && useCallStore.getState().phase === 'incoming') {
+        router.push('/call/incoming');
+      } else if (target.type === 'call-reminder' && target.conversationId) {
+        router.push({ pathname: '/chat/[id]', params: { id: target.conversationId } });
+      }
     });
 
     const unsubSessionReplaced = callsSocketClient.onSessionReplaced(() => {
@@ -242,6 +271,7 @@ export function CallSessionBridge() {
       unsubCallEnded();
       unsubGroupEnded();
       unsubMediaState();
+      unsubNotif();
       unsubSessionReplaced();
       unsubDisconnect();
       unsubConnect();

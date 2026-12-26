@@ -20,6 +20,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { isRealCallBackendActive } from '@/services/call';
+import { callRingtoneService } from '@/services/call-ringtone';
 import { colors, fontFamily, radius } from '@/theme';
 
 import {
@@ -34,6 +35,8 @@ export function OutgoingCallScreen() {
   useCallSessionLifecycle('outgoing');
   const insets = useSafeAreaInsets();
 
+  const phase = useCallStore((s) => s.phase);
+  const isGroup = useCallStore((s) => s.isGroup);
   const title = useCallStore((s) => s.title);
   const peer = useCallStore((s) => s.peer);
   const conversationId = useCallStore((s) => s.conversationId);
@@ -50,6 +53,14 @@ export function OutgoingCallScreen() {
   const endCurrentCall = useCallStore((s) => s.endCurrentCall);
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
   const isRealBackend = isRealCallBackendActive();
+
+  useEffect(() => {
+    if (phase !== 'outgoing' || isGroup) return;
+    void callRingtoneService.startOutgoingRingback();
+    return () => {
+      callRingtoneService.stop();
+    };
+  }, [phase, isGroup]);
 
   const dotOpacity = useSharedValue(1);
   useEffect(() => {

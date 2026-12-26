@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { isRealCallBackendActive } from '@/services/call';
 import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius } from '@/theme';
 
@@ -46,6 +47,7 @@ export function VideoCallScreen() {
   const topOffset = Math.max(44, insets.top + 8);
   const remoteStream = webRtcEngine.getRemoteStream();
   const localStream = webRtcEngine.getLocalStream();
+  const isRealBackend = isRealCallBackendActive();
 
   async function handleToggleScreenShare() {
     const ok = await startScreenShare();
@@ -92,22 +94,28 @@ export function VideoCallScreen() {
           onMinimize={() =>
             router.push({ pathname: '/chat/[id]', params: { id: conversationId || 'lan-anh' } })
           }
-          onPressInfo={() => {
-            triggerReconnect();
-            router.replace('/call/reconnecting');
-          }}
+          onPressInfo={
+            isRealBackend
+              ? undefined
+              : () => {
+                  triggerReconnect();
+                  router.replace('/call/reconnecting');
+                }
+          }
           rightSlot={
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Chuyển sang xem nhóm"
-              onPress={() => {
-                switchLayout('group');
-                router.replace('/call/group');
-              }}
-              style={({ pressed }) => [styles.layoutBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.layoutLabel}>Xem nhóm</Text>
-            </Pressable>
+            isRealBackend ? undefined : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Chuyển sang xem nhóm"
+                onPress={() => {
+                  switchLayout('group');
+                  router.replace('/call/group');
+                }}
+                style={({ pressed }) => [styles.layoutBtn, pressed && styles.pressed]}
+              >
+                <Text style={styles.layoutLabel}>Xem nhóm</Text>
+              </Pressable>
+            )
           }
         />
       </View>

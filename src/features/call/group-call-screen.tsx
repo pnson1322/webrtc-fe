@@ -78,22 +78,28 @@ export function GroupCallScreen() {
           onMinimize={() =>
             router.push({ pathname: '/chat/[id]', params: { id: conversationId || 'du-an-q4' } })
           }
-          onPressInfo={() => {
-            triggerReconnect();
-            router.replace('/call/reconnecting');
-          }}
+          onPressInfo={
+            isRealBackend
+              ? undefined
+              : () => {
+                  triggerReconnect();
+                  router.replace('/call/reconnecting');
+                }
+          }
           rightSlot={
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Chuyển sang xem 1-1"
-              onPress={() => {
-                switchLayout('1-1');
-                router.replace('/call/video');
-              }}
-              style={({ pressed }) => [styles.layoutBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.layoutLabel}>Xem 1-1</Text>
-            </Pressable>
+            isRealBackend ? undefined : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Chuyển sang xem 1-1"
+                onPress={() => {
+                  switchLayout('1-1');
+                  router.replace('/call/video');
+                }}
+                style={({ pressed }) => [styles.layoutBtn, pressed && styles.pressed]}
+              >
+                <Text style={styles.layoutLabel}>Xem 1-1</Text>
+              </Pressable>
+            )
           }
         />
       </View>
@@ -116,7 +122,9 @@ export function GroupCallScreen() {
                 key={participant.user.id}
                 accessibilityRole="button"
                 accessibilityLabel={label}
-                onPress={() => rotateActiveSpeaker(participant.user.id)}
+                onPress={
+                  isRealBackend ? undefined : () => rotateActiveSpeaker(participant.user.id)
+                }
                 style={[
                   styles.tile,
                   { backgroundColor: participant.tileBg },

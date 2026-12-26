@@ -5,22 +5,20 @@ import MicOff from 'lucide-react-native/icons/mic-off';
 import Pause from 'lucide-react-native/icons/pause';
 import PhoneOff from 'lucide-react-native/icons/phone-off';
 import Play from 'lucide-react-native/icons/play';
-import UserPlus from 'lucide-react-native/icons/user-plus';
 import Video from 'lucide-react-native/icons/video';
 import Volume2 from 'lucide-react-native/icons/volume-2';
 import VolumeX from 'lucide-react-native/icons/volume-x';
-import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
+import { isRealCallBackendActive } from '@/services/call';
 import { colors, fontFamily } from '@/theme';
 
 import {
   CallActionButton,
   CallAvatar,
   CallTopBar,
-  InviteParticipantSheet,
   PermissionDeniedModal,
   SignalQualityPill,
   VoiceActivityWave,
@@ -31,12 +29,10 @@ import { useCallStore } from './store/call-store';
 export function VoiceCallScreen() {
   useCallSessionLifecycle('voice');
   const insets = useSafeAreaInsets();
-  const [inviteOpen, setInviteOpen] = useState(false);
 
   const title = useCallStore((s) => s.title);
   const peer = useCallStore((s) => s.peer);
   const conversationId = useCallStore((s) => s.conversationId);
-  const participants = useCallStore((s) => s.participants);
   const durationSec = useCallStore((s) => s.durationSec);
   const audioLevel = useCallStore((s) => s.audioLevel);
   const metrics = useCallStore((s) => s.metrics);
@@ -50,10 +46,10 @@ export function VoiceCallScreen() {
   const toggleSpeaker = useCallStore((s) => s.toggleSpeaker);
   const toggleHold = useCallStore((s) => s.toggleHold);
   const upgradeToVideo = useCallStore((s) => s.upgradeToVideo);
-  const inviteFriends = useCallStore((s) => s.inviteFriends);
   const triggerReconnect = useCallStore((s) => s.triggerReconnect);
   const endCurrentCall = useCallStore((s) => s.endCurrentCall);
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
+  const isRealBackend = isRealCallBackendActive();
 
   async function handleUpgradeVideo() {
     const ok = await upgradeToVideo();
@@ -81,10 +77,14 @@ export function VoiceCallScreen() {
             <SignalQualityPill
               label={`${metrics.qualityLabel} · ${metrics.transport.toUpperCase()}`}
               tone={metrics.packetLossPct > 8 ? 'weak' : 'good'}
-              onPress={() => {
-                triggerReconnect();
-                router.replace('/call/reconnecting');
-              }}
+              onPress={
+                isRealBackend
+                  ? undefined
+                  : () => {
+                      triggerReconnect();
+                      router.replace('/call/reconnecting');
+                    }
+              }
             />
           }
         />
@@ -136,13 +136,6 @@ export function VoiceCallScreen() {
 
         <View style={styles.row}>
           <CallActionButton
-            icon={UserPlus}
-            label="Thêm người"
-            accessibilityLabel="Thêm người vào cuộc gọi"
-            size={58}
-            onPress={() => setInviteOpen(true)}
-          />
-          <CallActionButton
             icon={MessageCircle}
             label="Nhắn tin"
             accessibilityLabel="Mở khung chat"
@@ -167,20 +160,6 @@ export function VoiceCallScreen() {
           style={styles.endBtn}
         />
       </View>
-
-      <InviteParticipantSheet
-        visible={inviteOpen}
-        existingIds={participants.map((p) => p.user.id)}
-        onClose={() => setInviteOpen(false)}
-        onInvite={(selected) => {
-          setInviteOpen(false);
-          void inviteFriends(selected).then(() => {
-            if (useCallStore.getState().isGroup) {
-              router.replace('/call/group');
-            }
-          });
-        }}
-      />
 
       <PermissionDeniedModal
         visible={permissionModalVisible}

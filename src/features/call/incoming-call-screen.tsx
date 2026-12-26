@@ -17,6 +17,8 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
+import { callNotificationsService } from '@/services/call-notifications';
+import { callRingtoneService } from '@/services/call-ringtone';
 import { colors, fontFamily, radius, spacing } from '@/theme';
 
 import { CallAvatarRings, PermissionDeniedModal } from './components';
@@ -27,6 +29,7 @@ export function IncomingCallScreen() {
   useCallSessionLifecycle('incoming');
   const insets = useSafeAreaInsets();
 
+  const phase = useCallStore((s) => s.phase);
   const title = useCallStore((s) => s.title);
   const peer = useCallStore((s) => s.peer);
   const kind = useCallStore((s) => s.kind);
@@ -56,6 +59,15 @@ export function IncomingCallScreen() {
   const glowStyle = useAnimatedStyle(() => ({
     transform: [{ scale: glowScale.value }],
   }));
+
+  useEffect(() => {
+    if (phase !== 'incoming') return;
+    void callRingtoneService.startIncomingRingtone();
+    return () => {
+      callRingtoneService.stop();
+      void callNotificationsService.dismissIncomingCallNotification();
+    };
+  }, [phase]);
 
   // Per backend rules, incoming 1:1 and group calls ring for 30 seconds before timing out.
   useEffect(() => {
@@ -92,8 +104,17 @@ export function IncomingCallScreen() {
     router.replace({ pathname: '/chat/[id]', params: { id: conversationId || 'lan-anh' } });
   }
 
-  function handleRemindLater() {
-    setReminderNotice('Đã đặt nhắc gọi lại sau 15 phút.');
+  async function handleRemindLater() {
+    const scheduled = await callNotificationsService.scheduleCallbackReminder({
+      callerName: title,
+      conversationId: conversationId || peer.id,
+      kind,
+    });
+    setReminderNotice(
+      scheduled
+        ? 'Đã đặt nhắc gọi lại sau 15 phút.'
+        : 'Chưa cấp quyền thông báo để đặt lời nhắc.',
+    );
     setTimeout(() => {
       setReminderNotice(null);
       void declineIncomingCall().then(() => router.dismissTo('/calls'));
