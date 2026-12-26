@@ -29,6 +29,7 @@ import {
   PermissionDeniedModal,
 } from './components';
 import { useCallSessionLifecycle } from './hooks/use-call-timer';
+import { dismissCallModal } from './navigation';
 import { useCallStore } from './store/call-store';
 
 export function OutgoingCallScreen() {
@@ -36,6 +37,8 @@ export function OutgoingCallScreen() {
   const insets = useSafeAreaInsets();
 
   const phase = useCallStore((s) => s.phase);
+  const outgoingStatus = useCallStore((s) => s.outgoingStatus);
+  const busyAction = useCallStore((s) => s.busyAction);
   const isGroup = useCallStore((s) => s.isGroup);
   const title = useCallStore((s) => s.title);
   const peer = useCallStore((s) => s.peer);
@@ -43,24 +46,45 @@ export function OutgoingCallScreen() {
   const micEnabled = useCallStore((s) => s.micEnabled);
   const speakerOn = useCallStore((s) => s.speakerOn);
   const cameraEnabled = useCallStore((s) => s.cameraEnabled);
-  const permissionModalVisible = useCallStore((s) => s.permissionModalVisible);
-  const permissionReason = useCallStore((s) => s.permissionReason);
+  const permissionState = useCallStore((s) => s.permissionState);
 
   const toggleSpeaker = useCallStore((s) => s.toggleSpeaker);
   const toggleMic = useCallStore((s) => s.toggleMic);
   const toggleCamera = useCallStore((s) => s.toggleCamera);
   const connectOutgoingCall = useCallStore((s) => s.connectOutgoingCall);
-  const endCurrentCall = useCallStore((s) => s.endCurrentCall);
+  const cancelOutgoingCall = useCallStore((s) => s.cancelOutgoingCall);
+  const startOutgoingCall = useCallStore((s) => s.startOutgoingCall);
+  const resetToIdle = useCallStore((s) => s.resetToIdle);
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
-  const isRealBackend = isRealCallBackendActive();
+  const handleRemoteCallEnded = useCallStore((s) => s.handleRemoteCallEnded);
 
+  const isRealBackend = isRealCallBackendActive();
+  const isEnding = busyAction === 'ending';
+
+  // Play ringback only once the server confirms the callee is ringing.
   useEffect(() => {
-    if (phase !== 'outgoing' || isGroup) return;
+    if (phase !== 'outgoing' || isGroup || outgoingStatus !== 'ringing') return;
     void callRingtoneService.startOutgoingRingback();
     return () => {
       callRingtoneService.stop();
     };
-  }, [phase, isGroup]);
+  }, [phase, isGroup, outgoingStatus]);
+
+  // Safety timeout (35s) in case the backend timeout event is lost on a flaky link.
+  useEffect(() => {
+    if (phase !== 'outgoing' || outgoingStatus !== 'ringing') return;
+    const timeoutId = setTimeout(() => {
+      const current = useCallStore.getState();
+      if (current.phase === 'outgoing' && current.outgoingStatus === 'ringing') {
+        void handleRemoteCallEnded(current.callId, 'timeout').then((handled) => {
+          if (handled) router.replace('/call/ended');
+        });
+      }
+    }, 35_000);
+    return () => {
+      clearTimeout(timeoutId);
+    };
+  }, [phase, outgoingStatus, handleRemoteCallEnded]);
 
   const dotOpacity = useSharedValue(1);
   useEffect(() => {
@@ -78,7 +102,7 @@ export function OutgoingCallScreen() {
     opacity: dotOpacity.value,
   }));
 
-  async function handleConnect(mode?: 'voice' | 'video') {
+  async function handleDemoConnect(mode?: 'voice' | 'video') {
     await connectOutgoingCall(mode);
     const nextPhase = useCallStore.getState().phase;
     if (nextPhase === 'video') router.replace('/call/video');
@@ -87,13 +111,44 @@ export function OutgoingCallScreen() {
   }
 
   async function handleCancel() {
-    await endCurrentCall();
-    if (conversationId) {
-      router.replace({ pathname: '/chat/[id]', params: { id: conversationId } });
+    await cancelOutgoingCall();
+    dismissCallModal();
+  }
+
+  function handleRetryPermission() {
+    closePermissionModal();
+    if (isRealBackend) {
+      resetToIdle();
+      void startOutgoingCall({
+        conversationId,
+        peer,
+        kind: permissionState.permission === 'camera' ? 'video' : 'voice',
+        isGroup,
+        title,
+      });
     } else {
-      router.dismissTo('/calls');
+      void toggleCamera();
     }
   }
+
+  function handleContinueVoice() {
+    closePermissionModal();
+    if (isRealBackend) {
+      resetToIdle();
+      void startOutgoingCall({
+        conversationId,
+        peer,
+        kind: 'voice',
+        isGroup,
+        title,
+      });
+    } else {
+      void handleDemoConnect('voice');
+    }
+  }
+
+  const statusText =
+    outgoingStatus === 'connecting' ? 'Đang kết nối…' : 'Đang đổ chuông…';
 
   return (
     <View
@@ -114,20 +169,26 @@ export function OutgoingCallScreen() {
 
       <CallAvatarRings
         variant="outgoing"
-        name={title}
+        name={title || peer.displayName}
         color={peer.avatarColor || colors.sky}
-        accessibilityLabel={`Kết nối cuộc gọi với ${title}`}
-        onPress={isRealBackend ? undefined : () => void handleConnect()}
+        accessibilityLabel={
+          isRealBackend
+            ? `Đang gọi cho ${title || peer.displayName}`
+            : `Kết nối cuộc gọi với ${title || peer.displayName}`
+        }
+        onPress={isRealBackend ? undefined : () => void handleDemoConnect()}
       />
 
       <View style={styles.gap24} />
 
-      <Text style={styles.name}>{title}</Text>
+      <Text numberOfLines={1} style={styles.name}>
+        {title || peer.displayName}
+      </Text>
       <View style={styles.gap6} />
 
       <View style={styles.statusRow}>
         <Animated.View style={[styles.statusDot, dotStyle]} />
-        <Text style={styles.statusText}>Đang đổ chuông…</Text>
+        <Text style={styles.statusText}>{statusText}</Text>
       </View>
 
       {isRealBackend ? null : (
@@ -139,26 +200,29 @@ export function OutgoingCallScreen() {
       <View style={styles.controlsRow}>
         <CallActionButton
           icon={speakerOn ? Volume2 : VolumeX}
-          label="Loa ngoài"
-          accessibilityLabel={speakerOn ? 'Tắt loa ngoài' : 'Bật loa ngoài'}
+          label={speakerOn ? 'Loa ngoài' : 'Loa trong'}
+          accessibilityLabel={speakerOn ? 'Chuyển sang loa trong' : 'Bật loa ngoài'}
           variant={speakerOn ? 'active' : 'default'}
           size={62}
+          disabled={isEnding}
           onPress={() => void toggleSpeaker()}
         />
         <CallActionButton
           icon={micEnabled ? Mic : MicOff}
-          label="Tắt mic"
+          label={micEnabled ? 'Tắt mic' : 'Bật mic'}
           accessibilityLabel={micEnabled ? 'Tắt micro' : 'Bật micro'}
           variant={micEnabled ? 'default' : 'muted'}
           size={62}
+          disabled={isEnding}
           onPress={() => void toggleMic()}
         />
         <CallActionButton
           icon={cameraEnabled ? Video : VideoOff}
-          label="Bật camera"
+          label={cameraEnabled ? 'Tắt camera' : 'Bật camera'}
           accessibilityLabel={cameraEnabled ? 'Tắt camera' : 'Bật camera'}
           variant={cameraEnabled ? 'active' : 'default'}
           size={62}
+          disabled={isEnding || outgoingStatus === 'connecting'}
           onPress={() => void toggleCamera()}
         />
       </View>
@@ -171,19 +235,21 @@ export function OutgoingCallScreen() {
         variant="danger"
         size={74}
         iconSize={30}
+        disabled={isEnding}
         onPress={() => void handleCancel()}
       />
 
       <PermissionDeniedModal
-        visible={permissionModalVisible}
-        reason={permissionReason}
-        onRetry={() => {
+        visible={permissionState.visible}
+        permission={permissionState.permission}
+        canAskAgain={permissionState.canAskAgain}
+        reason={permissionState.reason}
+        allowContinueVoice={permissionState.permission === 'camera'}
+        onRetry={handleRetryPermission}
+        onContinueVoice={handleContinueVoice}
+        onCancel={() => {
           closePermissionModal();
-          void toggleCamera();
-        }}
-        onContinueVoice={() => {
-          closePermissionModal();
-          void handleConnect('voice');
+          void handleCancel();
         }}
       />
     </View>
@@ -222,6 +288,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.extraBold,
     letterSpacing: -0.64,
     color: colors.text,
+    textAlign: 'center',
   },
   statusRow: {
     flexDirection: 'row',

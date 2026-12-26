@@ -3,8 +3,9 @@ import Clock from 'lucide-react-native/icons/clock';
 import MessageCircle from 'lucide-react-native/icons/message-circle';
 import Phone from 'lucide-react-native/icons/phone';
 import PhoneOff from 'lucide-react-native/icons/phone-off';
+import Users from 'lucide-react-native/icons/users';
 import Video from 'lucide-react-native/icons/video';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -23,26 +24,32 @@ import { colors, fontFamily, radius, spacing } from '@/theme';
 
 import { CallAvatarRings, PermissionDeniedModal } from './components';
 import { useCallSessionLifecycle } from './hooks/use-call-timer';
+import { dismissCallModal, minimizeToChat } from './navigation';
 import { useCallStore } from './store/call-store';
 
 export function IncomingCallScreen() {
   useCallSessionLifecycle('incoming');
   const insets = useSafeAreaInsets();
+  const reminderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const phase = useCallStore((s) => s.phase);
+  const busyAction = useCallStore((s) => s.busyAction);
   const title = useCallStore((s) => s.title);
   const peer = useCallStore((s) => s.peer);
   const kind = useCallStore((s) => s.kind);
   const isGroup = useCallStore((s) => s.isGroup);
   const conversationId = useCallStore((s) => s.conversationId);
   const reminderNotice = useCallStore((s) => s.reminderNotice);
-  const permissionModalVisible = useCallStore((s) => s.permissionModalVisible);
-  const permissionReason = useCallStore((s) => s.permissionReason);
+  const permissionState = useCallStore((s) => s.permissionState);
 
   const acceptIncomingCall = useCallStore((s) => s.acceptIncomingCall);
   const declineIncomingCall = useCallStore((s) => s.declineIncomingCall);
+  const silenceIncomingGroupRing = useCallStore((s) => s.silenceIncomingGroupRing);
+  const handleRemoteCallEnded = useCallStore((s) => s.handleRemoteCallEnded);
   const setReminderNotice = useCallStore((s) => s.setReminderNotice);
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
+
+  const isBusy = busyAction === 'accepting' || busyAction === 'ending';
 
   const glowScale = useSharedValue(0.95);
   useEffect(() => {
@@ -66,47 +73,68 @@ export function IncomingCallScreen() {
     return () => {
       callRingtoneService.stop();
       void callNotificationsService.dismissIncomingCallNotification();
+      if (reminderTimerRef.current) {
+        clearTimeout(reminderTimerRef.current);
+        reminderTimerRef.current = null;
+      }
     };
   }, [phase]);
 
-  // Per backend rules, incoming 1:1 and group calls ring for 30 seconds before timing out.
+  // Per backend rules:
+  // - Group calls ring locally for 30s; declining/timeout only silences locally (never sends reject).
+  // - 1:1 calls time out on the backend at 30s with reason='timeout'; use a 35s client fallback
+  //   that marks timeout locally instead of sending call:reject (which would wrongly mark 'rejected').
   useEffect(() => {
+    if (phase !== 'incoming') return;
+    const delayMs = isGroup ? 30_000 : 35_000;
     const timeoutId = setTimeout(() => {
       const current = useCallStore.getState();
-      if (current.phase === 'incoming') {
-        void declineIncomingCall().then(() => router.dismissTo('/chats'));
+      if (current.phase !== 'incoming') return;
+      if (current.isGroup) {
+        silenceIncomingGroupRing();
+        dismissCallModal();
+      } else {
+        void handleRemoteCallEnded(current.callId, 'timeout').then((handled) => {
+          if (handled) router.replace('/call/ended');
+        });
       }
-    }, 30_000);
+    }, delayMs);
     return () => {
       clearTimeout(timeoutId);
     };
-  }, [declineIncomingCall]);
+  }, [phase, isGroup, silenceIncomingGroupRing, handleRemoteCallEnded]);
 
   async function handleAccept(mode: 'video' | 'voice') {
+    if (isBusy) return;
     await acceptIncomingCall(mode);
     const state = useCallStore.getState();
-    if (!state.permissionModalVisible) {
-      if (isGroup || state.phase === 'group') {
-        router.replace('/call/group');
-      } else {
-        router.replace(mode === 'video' ? '/call/video' : '/call/voice');
-      }
+    if (state.permissionState.visible || state.phase === 'ended' || state.phase === 'incoming') {
+      return;
+    }
+    if (state.phase === 'group' || isGroup) {
+      router.replace('/call/group');
+    } else {
+      router.replace(mode === 'video' ? '/call/video' : '/call/voice');
     }
   }
 
   async function handleDecline() {
+    if (isBusy) return;
     await declineIncomingCall();
-    router.dismissTo('/chats');
+    dismissCallModal();
   }
 
   async function handleQuickChat() {
+    if (isBusy) return;
+    const targetId = conversationId || peer.id;
     await declineIncomingCall();
-    router.replace({ pathname: '/chat/[id]', params: { id: conversationId || 'lan-anh' } });
+    minimizeToChat(targetId);
   }
 
   async function handleRemindLater() {
+    if (isBusy) return;
     const scheduled = await callNotificationsService.scheduleCallbackReminder({
-      callerName: title,
+      callerName: title || peer.displayName,
       conversationId: conversationId || peer.id,
       kind,
     });
@@ -115,13 +143,24 @@ export function IncomingCallScreen() {
         ? 'Đã đặt nhắc gọi lại sau 15 phút.'
         : 'Chưa cấp quyền thông báo để đặt lời nhắc.',
     );
-    setTimeout(() => {
+    if (reminderTimerRef.current) clearTimeout(reminderTimerRef.current);
+    reminderTimerRef.current = setTimeout(() => {
       setReminderNotice(null);
-      void declineIncomingCall().then(() => router.dismissTo('/calls'));
+      void declineIncomingCall().then(() => dismissCallModal());
     }, 900);
   }
 
-  const TypeIcon = kind === 'video' ? Video : Phone;
+  const TypeIcon = isGroup ? Users : kind === 'video' ? Video : Phone;
+  const pillLabel = isGroup
+    ? kind === 'video'
+      ? 'Cuộc gọi nhóm video đến'
+      : 'Cuộc gọi nhóm thoại đến'
+    : kind === 'video'
+      ? 'Cuộc gọi video đến'
+      : 'Cuộc gọi thoại đến';
+  const subtitle = isGroup
+    ? `${peer.displayName} đang gọi trong nhóm`
+    : `WebRTC · ${kind === 'video' ? 'Video HD' : 'Âm thanh HD'}`;
 
   return (
     <View
@@ -137,26 +176,24 @@ export function IncomingCallScreen() {
 
       <View style={styles.typePill}>
         <TypeIcon size={14} color={colors.peach} />
-        <Text style={styles.typeText}>
-          {kind === 'video' ? 'Cuộc gọi video đến' : 'Cuộc gọi thoại đến'}
-        </Text>
+        <Text style={styles.typeText}>{pillLabel}</Text>
       </View>
 
       <View style={styles.gap52} />
 
       <CallAvatarRings
         variant="incoming"
-        name={title}
+        name={title || peer.displayName}
         color={peer.avatarColor || colors.peach}
       />
 
       <View style={styles.gap26} />
 
-      <Text style={styles.callerName}>{title}</Text>
-      <View style={styles.gap6} />
-      <Text style={styles.subtitle}>
-        WebRTC · {kind === 'video' ? 'Video HD' : 'Âm thanh HD'}
+      <Text numberOfLines={2} style={styles.callerName}>
+        {title || peer.displayName}
       </Text>
+      <View style={styles.gap6} />
+      <Text style={styles.subtitle}>{subtitle}</Text>
 
       {reminderNotice ? (
         <View style={styles.reminderPill}>
@@ -170,28 +207,33 @@ export function IncomingCallScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Nhắn tin nhanh"
+          disabled={isBusy}
           onPress={() => void handleQuickChat()}
-          style={({ pressed }) => [styles.quickButton, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.quickButton, (pressed || isBusy) && styles.pressed]}
         >
           <MessageCircle size={20} color={colors.textSoft} />
           <Text style={styles.quickLabel}>Nhắn tin</Text>
         </Pressable>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Chỉ nghe thoại"
-          onPress={() => void handleAccept('voice')}
-          style={({ pressed }) => [styles.quickButton, pressed && styles.pressed]}
-        >
-          <Phone size={20} color={colors.textSoft} />
-          <Text style={styles.quickLabel}>Chỉ nghe</Text>
-        </Pressable>
+        {kind === 'video' ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Chỉ nghe thoại"
+            disabled={isBusy}
+            onPress={() => void handleAccept('voice')}
+            style={({ pressed }) => [styles.quickButton, (pressed || isBusy) && styles.pressed]}
+          >
+            <Phone size={20} color={colors.textSoft} />
+            <Text style={styles.quickLabel}>Chỉ nghe</Text>
+          </Pressable>
+        ) : null}
 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Nhắc tôi sau"
-          onPress={handleRemindLater}
-          style={({ pressed }) => [styles.quickButton, pressed && styles.pressed]}
+          disabled={isBusy}
+          onPress={() => void handleRemindLater()}
+          style={({ pressed }) => [styles.quickButton, (pressed || isBusy) && styles.pressed]}
         >
           <Clock size={20} color={colors.textSoft} />
           <Text style={styles.quickLabel}>Nhắc tôi sau</Text>
@@ -202,8 +244,10 @@ export function IncomingCallScreen() {
 
       <View style={styles.answerRow}>
         <Button
-          label="Từ chối"
+          label={isGroup ? 'Bỏ qua' : 'Từ chối'}
           variant="danger"
+          disabled={isBusy}
+          loading={busyAction === 'ending'}
           icon={<PhoneOff size={22} color={colors.onLime} />}
           onPress={() => void handleDecline()}
           style={styles.answerBtn}
@@ -211,6 +255,8 @@ export function IncomingCallScreen() {
         <Button
           label="Nghe máy"
           variant="primary"
+          disabled={isBusy}
+          loading={busyAction === 'accepting'}
           icon={<TypeIcon size={22} color={colors.onLime} />}
           onPress={() => void handleAccept(kind)}
           style={styles.answerBtn}
@@ -218,15 +264,22 @@ export function IncomingCallScreen() {
       </View>
 
       <PermissionDeniedModal
-        visible={permissionModalVisible}
-        reason={permissionReason}
+        visible={permissionState.visible}
+        permission={permissionState.permission}
+        canAskAgain={permissionState.canAskAgain}
+        reason={permissionState.reason}
+        allowContinueVoice={permissionState.permission === 'camera'}
         onRetry={() => {
           closePermissionModal();
-          void handleAccept('video');
+          void handleAccept(kind);
         }}
         onContinueVoice={() => {
           closePermissionModal();
           void handleAccept('voice');
+        }}
+        onCancel={() => {
+          closePermissionModal();
+          void handleDecline();
         }}
       />
     </View>
@@ -273,11 +326,13 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.extraBold,
     letterSpacing: -0.68,
     color: colors.text,
+    textAlign: 'center',
   },
   subtitle: {
     fontSize: 15,
     fontFamily: fontFamily.regular,
     color: colors.textMuted,
+    textAlign: 'center',
   },
   reminderPill: {
     marginTop: 14,

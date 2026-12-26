@@ -8,10 +8,27 @@ export type CallPhase =
   | 'video'
   | 'group'
   | 'reconnecting'
-  | 'screen-share'
   | 'ended';
 
 export type ActiveMediaPhase = 'voice' | 'video' | 'group';
+
+export type OutgoingStatus = 'connecting' | 'ringing';
+
+export type CallBusyAction =
+  | 'starting'
+  | 'accepting'
+  | 'ending'
+  | 'camera'
+  | 'switching-camera'
+  | null;
+
+export interface PermissionDeniedState {
+  visible: boolean;
+  permission: 'microphone' | 'camera';
+  canAskAgain: boolean;
+  reason: string;
+  context: 'outgoing' | 'incoming' | 'in-call';
+}
 
 export interface CallParticipant {
   user: User;
@@ -38,17 +55,10 @@ export interface CallSummary {
   peerAvatarColor: string;
   kind: CallKind;
   isGroup: boolean;
+  wasConnected: boolean;
+  endReason: string | null;
   durationSec: number;
   resolution: string;
   transport: 'p2p' | 'sfu' | 'relay';
   avgLatencyMs: number;
 }
-
-export type CallFeedbackTag = 'Âm thanh rõ' | 'Hình mượt' | 'Bị giật, lag' | 'Tiếng vọng';
-
-export const CALL_FEEDBACK_TAGS: readonly CallFeedbackTag[] = [
-  'Âm thanh rõ',
-  'Hình mượt',
-  'Bị giật, lag',
-  'Tiếng vọng',
-] as const;

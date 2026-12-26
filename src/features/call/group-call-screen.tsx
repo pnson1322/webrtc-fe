@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import MicOff from 'lucide-react-native/icons/mic-off';
+import { memo } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { isRealCallBackendActive } from '@/services/call';
 import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius } from '@/theme';
 
@@ -13,46 +14,128 @@ import {
   PermissionDeniedModal,
 } from './components';
 import { formatCallDuration, useCallSessionLifecycle } from './hooks/use-call-timer';
+import { minimizeToChat } from './navigation';
 import { useCallStore } from './store/call-store';
+import type { CallParticipant } from './types';
+
+const GroupCallHeader = memo(function GroupCallHeader({
+  onMinimize,
+}: {
+  onMinimize: () => void;
+}) {
+  const title = useCallStore((s) => s.title);
+  const participantCount = useCallStore((s) => s.participants.length);
+  const durationSec = useCallStore((s) => s.durationSec);
+  const isConnectingGroup = useCallStore((s) => s.isConnectingGroup);
+
+  const subtitle = isConnectingGroup
+    ? 'Đang kết nối phòng họp…'
+    : `${formatCallDuration(durationSec)} · ${Math.max(1, participantCount)} người · SFU`;
+
+  return (
+    <View style={styles.headerWrap}>
+      <CallTopBar
+        buttonSurface="glass"
+        infoSurface="glass"
+        title={title || 'Cuộc gọi nhóm'}
+        subtitle={subtitle}
+        onMinimize={onMinimize}
+      />
+    </View>
+  );
+});
+
+const GroupParticipantTile = memo(function GroupParticipantTile({
+  participant,
+  localStream,
+  cameraEnabled,
+  cameraFacing,
+  streamVersion,
+  isSingle,
+}: {
+  participant: CallParticipant;
+  localStream: unknown;
+  cameraEnabled: boolean;
+  cameraFacing: 'front' | 'back';
+  streamVersion: number;
+  isSingle: boolean;
+}) {
+  const label = participant.isSelf
+    ? 'Bạn'
+    : participant.isSpeaking
+      ? `${participant.user.displayName} · đang nói`
+      : participant.user.displayName;
+
+  return (
+    <View
+      style={[
+        styles.tile,
+        isSingle && styles.tileSingle,
+        { backgroundColor: participant.tileBg },
+        participant.isSpeaking && styles.tileSpeaking,
+      ]}
+    >
+      <CallVideoSurface
+        stream={
+          participant.isSelf
+            ? (participant.videoStream ?? localStream)
+            : (participant.videoStream ?? null)
+        }
+        streamVersion={streamVersion}
+        videoEnabled={
+          participant.isSelf
+            ? Boolean(cameraEnabled)
+            : Boolean(participant.videoStream && participant.cameraEnabled)
+        }
+        name={participant.isSelf ? 'Bạn' : participant.user.displayName}
+        shortLabel={participant.isSelf ? 'B' : undefined}
+        avatarColor={participant.user.avatarColor || colors.sky}
+        avatarSize={64}
+        backgroundColor={participant.tileBg}
+        mirror={Boolean(participant.isSelf && cameraFacing === 'front')}
+        muted
+      />
+
+      <View style={styles.nameBadge}>
+        {!participant.micEnabled ? (
+          <MicOff size={12} color={colors.coralSoft} />
+        ) : null}
+        <Text
+          numberOfLines={1}
+          style={[styles.nameText, participant.isSpeaking && styles.speakingNameText]}
+        >
+          {label}
+        </Text>
+      </View>
+    </View>
+  );
+});
 
 export function GroupCallScreen() {
   useCallSessionLifecycle('group');
   const insets = useSafeAreaInsets();
 
-  const title = useCallStore((s) => s.title);
   const conversationId = useCallStore((s) => s.conversationId);
   const participants = useCallStore((s) => s.participants);
-  const durationSec = useCallStore((s) => s.durationSec);
+  const isConnectingGroup = useCallStore((s) => s.isConnectingGroup);
   const micEnabled = useCallStore((s) => s.micEnabled);
   const cameraEnabled = useCallStore((s) => s.cameraEnabled);
+  const speakerOn = useCallStore((s) => s.speakerOn);
   const cameraFacing = useCallStore((s) => s.cameraFacing);
-  const isScreenSharing = useCallStore((s) => s.isScreenSharing);
   const streamVersion = useCallStore((s) => s.streamVersion);
-  const permissionModalVisible = useCallStore((s) => s.permissionModalVisible);
-  const permissionReason = useCallStore((s) => s.permissionReason);
+  const busyAction = useCallStore((s) => s.busyAction);
+  const permissionState = useCallStore((s) => s.permissionState);
 
   const toggleMic = useCallStore((s) => s.toggleMic);
   const toggleCamera = useCallStore((s) => s.toggleCamera);
   const switchCamera = useCallStore((s) => s.switchCamera);
-  const startScreenShare = useCallStore((s) => s.startScreenShare);
-  const switchLayout = useCallStore((s) => s.switchLayout);
-  const rotateActiveSpeaker = useCallStore((s) => s.rotateActiveSpeaker);
-  const triggerReconnect = useCallStore((s) => s.triggerReconnect);
+  const toggleSpeaker = useCallStore((s) => s.toggleSpeaker);
   const downgradeToVoice = useCallStore((s) => s.downgradeToVoice);
   const endCurrentCall = useCallStore((s) => s.endCurrentCall);
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
 
   const localStream = webRtcEngine.getLocalStream();
-  const isRealBackend = isRealCallBackendActive();
-
-  async function handleToggleScreenShare() {
-    // LiveKit group call tokens only grant camera and microphone publishing.
-    if (isRealBackend) return;
-    const ok = await startScreenShare();
-    if (ok) {
-      router.replace('/call/screen-share');
-    }
-  }
+  const isSingle = participants.length <= 1;
 
   async function handleEndCall() {
     await endCurrentCall();
@@ -69,125 +152,66 @@ export function GroupCallScreen() {
         },
       ]}
     >
-      <View style={styles.headerWrap}>
-        <CallTopBar
-          buttonSurface="glass"
-          infoSurface="glass"
-          title={title}
-          subtitle={`${formatCallDuration(durationSec)} · ${participants.length} người · SFU`}
-          onMinimize={() =>
-            router.push({ pathname: '/chat/[id]', params: { id: conversationId || 'du-an-q4' } })
-          }
-          onPressInfo={
-            isRealBackend
-              ? undefined
-              : () => {
-                  triggerReconnect();
-                  router.replace('/call/reconnecting');
-                }
-          }
-          rightSlot={
-            isRealBackend ? undefined : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Chuyển sang xem 1-1"
-                onPress={() => {
-                  switchLayout('1-1');
-                  router.replace('/call/video');
-                }}
-                style={({ pressed }) => [styles.layoutBtn, pressed && styles.pressed]}
-              >
-                <Text style={styles.layoutLabel}>Xem 1-1</Text>
-              </Pressable>
-            )
-          }
-        />
-      </View>
+      <GroupCallHeader onMinimize={() => minimizeToChat(conversationId)} />
 
-      <ScrollView
-        style={styles.gridScroll}
-        contentContainerStyle={styles.gridContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.grid}>
-          {participants.map((participant) => {
-            const label = participant.isSelf
-              ? 'Bạn'
-              : participant.isSpeaking
-                ? `${participant.user.displayName} · đang nói`
-                : participant.user.displayName;
-
-            return (
-              <Pressable
-                key={participant.user.id}
-                accessibilityRole="button"
-                accessibilityLabel={label}
-                onPress={
-                  isRealBackend ? undefined : () => rotateActiveSpeaker(participant.user.id)
-                }
-                style={[
-                  styles.tile,
-                  { backgroundColor: participant.tileBg },
-                  participant.isSpeaking && styles.tileSpeaking,
-                ]}
-              >
-                <CallVideoSurface
-                  stream={participant.isSelf ? (participant.videoStream ?? localStream) : (participant.videoStream ?? null)}
-                  streamVersion={streamVersion}
-                  videoEnabled={
-                    participant.isSelf
-                      ? Boolean(cameraEnabled)
-                      : Boolean(participant.videoStream && participant.cameraEnabled)
-                  }
-                  name={participant.isSelf ? 'Bạn' : participant.user.displayName}
-                  shortLabel={participant.isSelf ? 'B' : undefined}
-                  avatarColor={participant.user.avatarColor || colors.sky}
-                  avatarSize={64}
-                  backgroundColor={participant.tileBg}
-                  mirror={Boolean(participant.isSelf && cameraFacing === 'front')}
-                  muted
-                />
-
-                <View style={styles.nameBadge}>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.nameText,
-                      participant.isSpeaking && styles.speakingNameText,
-                    ]}
-                  >
-                    {label}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })}
+      {isConnectingGroup && participants.length === 0 ? (
+        <View style={styles.connectingState}>
+          <ActivityIndicator size="large" color={colors.lime} />
+          <Text style={styles.connectingText}>Đang kết nối vào cuộc gọi nhóm…</Text>
         </View>
-      </ScrollView>
+      ) : (
+        <ScrollView
+          style={styles.gridScroll}
+          contentContainerStyle={styles.gridContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.grid}>
+            {participants.map((participant) => (
+              <GroupParticipantTile
+                key={participant.user.id}
+                participant={participant}
+                localStream={localStream}
+                cameraEnabled={cameraEnabled}
+                cameraFacing={cameraFacing}
+                streamVersion={streamVersion}
+                isSingle={isSingle}
+              />
+            ))}
+          </View>
+        </ScrollView>
+      )}
 
       <View style={styles.controlsWrap}>
         <CallControlBar
           micEnabled={micEnabled}
           cameraEnabled={cameraEnabled}
-          isScreenSharing={isScreenSharing}
+          speakerOn={speakerOn}
+          busy={busyAction === 'camera' || busyAction === 'switching-camera'}
           onToggleMic={() => void toggleMic()}
           onToggleCamera={() => void toggleCamera()}
           onSwitchCamera={() => void switchCamera()}
-          onToggleScreenShare={() => void handleToggleScreenShare()}
+          onToggleSpeaker={() => void toggleSpeaker()}
           onEndCall={() => void handleEndCall()}
         />
       </View>
 
       <PermissionDeniedModal
-        visible={permissionModalVisible}
-        reason={permissionReason}
+        visible={permissionState.visible}
+        permission={permissionState.permission}
+        canAskAgain={permissionState.canAskAgain}
+        reason={permissionState.reason}
+        allowContinueVoice={permissionState.permission === 'camera'}
         onRetry={() => {
           closePermissionModal();
           void toggleCamera();
         }}
         onContinueVoice={() => {
           closePermissionModal();
-          void downgradeToVoice().then(() => router.replace('/call/voice'));
+          void downgradeToVoice();
+        }}
+        onCancel={() => {
+          closePermissionModal();
+          void handleEndCall();
         }}
       />
     </View>
@@ -203,18 +227,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 10,
   },
-  layoutBtn: {
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: radius.pill,
-    backgroundColor: 'rgba(7, 8, 11, 0.55)',
+  connectingState: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 14,
   },
-  layoutLabel: {
-    fontSize: 12,
-    fontFamily: fontFamily.bold,
-    color: colors.text,
+  connectingText: {
+    fontSize: 15,
+    fontFamily: fontFamily.semibold,
+    color: colors.textMuted,
   },
   gridScroll: {
     flex: 1,
@@ -238,6 +260,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     position: 'relative',
   },
+  tileSingle: {
+    width: '100%',
+    minHeight: 380,
+  },
   tileSpeaking: {
     borderWidth: 2,
     borderColor: colors.lime,
@@ -247,15 +273,19 @@ const styles = StyleSheet.create({
     left: 10,
     bottom: 12,
     maxWidth: '88%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radius.pill,
-    backgroundColor: 'rgba(7, 8, 11, 0.6)',
+    backgroundColor: 'rgba(7, 8, 11, 0.65)',
   },
   nameText: {
     fontSize: 12,
     fontFamily: fontFamily.semibold,
     color: colors.text,
+    flexShrink: 1,
   },
   speakingNameText: {
     color: colors.lime,
@@ -263,8 +293,5 @@ const styles = StyleSheet.create({
   controlsWrap: {
     paddingHorizontal: 14,
     paddingTop: 8,
-  },
-  pressed: {
-    opacity: 0.72,
   },
 });

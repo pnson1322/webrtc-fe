@@ -1,5 +1,5 @@
 import { mockCallLogs, mockConversations, mockUsers } from '@/mocks';
-import type { CallService, CallFeedbackInput } from '@/services/call';
+import type { CallService } from '@/services/call';
 import type { CallKind, CallLog } from '@/types';
 
 const LATENCY_MS = 120;
@@ -15,12 +15,10 @@ interface MockCallRecord {
   cameraEnabled: boolean;
   speakerOn: boolean;
   onHold: boolean;
-  screenSharing: boolean;
 }
 
 const activeCalls = new Map<string, MockCallRecord>();
 const callHistoryStore: CallLog[] = [...mockCallLogs];
-const feedbackStore = new Map<string, CallFeedbackInput>();
 const incomingListeners = new Set<(call: { callId: string; conversationId: string; kind: CallKind }) => void>();
 
 function wait(ms: number) {
@@ -60,7 +58,6 @@ export function triggerMockIncomingCall(conversationId: string, kind: CallKind) 
     cameraEnabled: kind === 'video',
     speakerOn: kind === 'video',
     onHold: false,
-    screenSharing: false,
   });
   for (const listener of incomingListeners) {
     listener(call);
@@ -85,7 +82,6 @@ export const mockCallAdapter: CallService = {
       cameraEnabled: kind === 'video',
       speakerOn: kind === 'video',
       onHold: false,
-      screenSharing: false,
     });
     return { callId, conversationId, kind };
   },
@@ -189,23 +185,6 @@ export const mockCallAdapter: CallService = {
       record.kind = 'voice';
       record.cameraEnabled = false;
     }
-  },
-
-  async startScreenShare(callId) {
-    await wait(80);
-    const record = activeCalls.get(callId);
-    if (record) record.screenSharing = true;
-  },
-
-  async stopScreenShare(callId) {
-    await wait(60);
-    const record = activeCalls.get(callId);
-    if (record) record.screenSharing = false;
-  },
-
-  async submitFeedback(callId, feedback) {
-    await wait(LATENCY_MS);
-    feedbackStore.set(callId, feedback);
   },
 
   async getCallHistory() {

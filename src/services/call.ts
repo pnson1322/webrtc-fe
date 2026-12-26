@@ -2,7 +2,6 @@ import { env } from '@/config/env';
 import { mockCallAdapter } from '@/mocks/call-adapter';
 import type { CallKind, CallLog } from '@/types';
 
-import { callTokenProvider } from './call-token-provider';
 import { realCallAdapter } from './real-call-adapter';
 
 export interface ActiveCall {
@@ -17,11 +16,6 @@ export interface CallEndSummaryPayload {
   isGroup: boolean;
   durationSec: number;
   quality?: CallLog['quality'];
-}
-
-export interface CallFeedbackInput {
-  stars: number;
-  tags: string[];
 }
 
 export interface StartCallOptions {
@@ -58,95 +52,61 @@ export interface CallService {
   toggleHold(callId: string, onHold: boolean): Promise<void>;
   upgradeToVideo(callId: string): Promise<void>;
   downgradeToVoice(callId: string): Promise<void>;
-  startScreenShare(callId: string): Promise<void>;
-  stopScreenShare(callId: string): Promise<void>;
-  submitFeedback(callId: string, feedback: CallFeedbackInput): Promise<void>;
   getCallHistory(): Promise<CallLog[]>;
 }
 
+/** True when a real backend API / signaling URL is configured (matches auth & chat). */
+export const isApiCallEnabled = Boolean(env.apiUrl || env.signalingUrl);
+
 /**
- * Synchronous check for whether the app currently has a real JWT session
- * and configured backend URLs (used by UI screens to hide demo-only controls).
+ * Synchronous check for whether Module 3 runs against the real backend.
  */
 export function isRealCallBackendActive(): boolean {
-  return Boolean(env.apiUrl && env.signalingUrl && callTokenProvider.getCachedAccessToken());
+  return isApiCallEnabled;
 }
 
-async function resolveAdapter(): Promise<CallService> {
-  if (!env.apiUrl || !env.signalingUrl) {
-    return mockCallAdapter;
-  }
-  const hasToken = await callTokenProvider.hasRealAccessToken();
-  return hasToken ? realCallAdapter : mockCallAdapter;
+function resolveAdapter(): CallService {
+  return isApiCallEnabled ? realCallAdapter : mockCallAdapter;
 }
 
 export const callService: CallService = {
-  async startCall(conversationId, kind, options) {
-    const adapter = await resolveAdapter();
-    return adapter.startCall(conversationId, kind, options);
+  startCall(conversationId, kind, options) {
+    return resolveAdapter().startCall(conversationId, kind, options);
   },
-  async acceptCall(callId, options) {
-    const adapter = await resolveAdapter();
-    return adapter.acceptCall(callId, options);
+  acceptCall(callId, options) {
+    return resolveAdapter().acceptCall(callId, options);
   },
-  async declineCall(callId, options) {
-    const adapter = await resolveAdapter();
-    return adapter.declineCall(callId, options);
+  declineCall(callId, options) {
+    return resolveAdapter().declineCall(callId, options);
   },
-  async endCall(callId, summary) {
-    const adapter = await resolveAdapter();
-    return adapter.endCall(callId, summary);
+  endCall(callId, summary) {
+    return resolveAdapter().endCall(callId, summary);
   },
   onIncomingCall(listener) {
-    const unsubMock = mockCallAdapter.onIncomingCall(listener);
-    const unsubReal = realCallAdapter.onIncomingCall(listener);
-    return () => {
-      unsubMock();
-      unsubReal();
-    };
+    return resolveAdapter().onIncomingCall(listener);
   },
-  async toggleMic(callId, enabled) {
-    const adapter = await resolveAdapter();
-    return adapter.toggleMic(callId, enabled);
+  toggleMic(callId, enabled) {
+    return resolveAdapter().toggleMic(callId, enabled);
   },
-  async toggleCamera(callId, enabled) {
-    const adapter = await resolveAdapter();
-    return adapter.toggleCamera(callId, enabled);
+  toggleCamera(callId, enabled) {
+    return resolveAdapter().toggleCamera(callId, enabled);
   },
-  async switchCamera(callId) {
-    const adapter = await resolveAdapter();
-    return adapter.switchCamera(callId);
+  switchCamera(callId) {
+    return resolveAdapter().switchCamera(callId);
   },
-  async toggleSpeaker(callId, enabled) {
-    const adapter = await resolveAdapter();
-    return adapter.toggleSpeaker(callId, enabled);
+  toggleSpeaker(callId, enabled) {
+    return resolveAdapter().toggleSpeaker(callId, enabled);
   },
-  async toggleHold(callId, onHold) {
-    const adapter = await resolveAdapter();
-    return adapter.toggleHold(callId, onHold);
+  toggleHold(callId, onHold) {
+    return resolveAdapter().toggleHold(callId, onHold);
   },
-  async upgradeToVideo(callId) {
-    const adapter = await resolveAdapter();
-    return adapter.upgradeToVideo(callId);
+  upgradeToVideo(callId) {
+    return resolveAdapter().upgradeToVideo(callId);
   },
-  async downgradeToVoice(callId) {
-    const adapter = await resolveAdapter();
-    return adapter.downgradeToVoice(callId);
+  downgradeToVoice(callId) {
+    return resolveAdapter().downgradeToVoice(callId);
   },
-  async startScreenShare(callId) {
-    const adapter = await resolveAdapter();
-    return adapter.startScreenShare(callId);
-  },
-  async stopScreenShare(callId) {
-    const adapter = await resolveAdapter();
-    return adapter.stopScreenShare(callId);
-  },
-  async submitFeedback(callId, feedback) {
-    const adapter = await resolveAdapter();
-    return adapter.submitFeedback(callId, feedback);
-  },
-  async getCallHistory() {
-    const adapter = await resolveAdapter();
-    return adapter.getCallHistory();
+  getCallHistory() {
+    return resolveAdapter().getCallHistory();
   },
 };

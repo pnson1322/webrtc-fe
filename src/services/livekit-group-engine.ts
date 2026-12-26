@@ -13,6 +13,11 @@ import { Platform } from 'react-native';
 import type { CallKind } from '@/types';
 
 import { callAudioSession } from './call-audio-session';
+import {
+  MediaPermissionError,
+  ensureNativeCameraPermission,
+  ensureNativeMediaPermissions,
+} from './webrtc-engine';
 
 export interface LiveKitParticipantSnapshot {
   identity: string;
@@ -29,6 +34,27 @@ export type LiveKitConnectionStatus = 'disconnected' | 'connected' | 'reconnecti
 type ParticipantsListener = (participants: LiveKitParticipantSnapshot[]) => void;
 type ConnectionListener = (status: LiveKitConnectionStatus) => void;
 
+type MediaStreamCtor = new (tracks?: unknown[]) => unknown;
+let cachedNativeMediaStreamCtor: MediaStreamCtor | null | undefined;
+const wrappedTrackStreamCache = new WeakMap<object, unknown>();
+
+function getNativeMediaStreamCtor(): MediaStreamCtor | null {
+  if (Platform.OS === 'web') return null;
+  if (cachedNativeMediaStreamCtor !== undefined) return cachedNativeMediaStreamCtor;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@livekit/react-native-webrtc') as { MediaStream?: MediaStreamCtor };
+    cachedNativeMediaStreamCtor = typeof mod?.MediaStream === 'function' ? mod.MediaStream : null;
+  } catch {
+    cachedNativeMediaStreamCtor = null;
+  }
+  return cachedNativeMediaStreamCtor;
+}
+
+function hasToUrl(value: unknown): boolean {
+  return Boolean(value && typeof value === 'object' && typeof (value as { toURL?: unknown }).toURL === 'function');
+}
+
 function wrapVideoTrackAsStream(track: unknown): unknown {
   if (!track || typeof track !== 'object') return null;
 
@@ -37,29 +63,38 @@ function wrapVideoTrackAsStream(track: unknown): unknown {
     mediaStreamTrack?: unknown;
   };
 
-  if (trackRecord.mediaStream) {
+  if (trackRecord.mediaStream && (Platform.OS === 'web' || hasToUrl(trackRecord.mediaStream))) {
     return trackRecord.mediaStream;
   }
 
   const rawTrack = trackRecord.mediaStreamTrack;
-  if (!rawTrack) return null;
+  if (!rawTrack || typeof rawTrack !== 'object') return null;
 
-  const MediaStreamCtor = (globalThis as Record<string, unknown>).MediaStream as
-    | (new (tracks?: unknown[]) => unknown)
-    | undefined;
-  if (typeof MediaStreamCtor === 'function') {
+  const cached = wrappedTrackStreamCache.get(rawTrack);
+  if (cached) return cached;
+
+  const StreamCtor =
+    Platform.OS !== 'web'
+      ? getNativeMediaStreamCtor()
+      : ((globalThis as Record<string, unknown>).MediaStream as MediaStreamCtor | undefined) ?? null;
+
+  if (typeof StreamCtor === 'function') {
     try {
-      return new MediaStreamCtor([rawTrack]);
+      const stream = new StreamCtor([rawTrack]);
+      wrappedTrackStreamCache.set(rawTrack, stream);
+      return stream;
     } catch {
-      // Fall through to lightweight stream wrapper.
+      // Fall through to lightweight stream wrapper on web.
     }
   }
 
-  return {
+  const fallback = {
     getTracks: () => [rawTrack],
     getAudioTracks: () => [],
     getVideoTracks: () => [rawTrack],
   };
+  wrappedTrackStreamCache.set(rawTrack, fallback);
+  return fallback;
 }
 
 function buildParticipantSnapshot(
@@ -125,6 +160,15 @@ class LiveKitGroupEngine {
     await this.disconnect();
     callAudioSession.ensureNativeWebRtcGlobals();
 
+    const permCheck = await ensureNativeMediaPermissions(kind);
+    if (!permCheck.ok) {
+      throw new MediaPermissionError(
+        permCheck.deniedPermission,
+        permCheck.canAskAgain,
+        permCheck.message,
+      );
+    }
+
     const room = new Room({
       adaptiveStream: true,
       dynacast: true,
@@ -175,6 +219,12 @@ class LiveKitGroupEngine {
   }
 
   async setCameraEnabled(enabled: boolean): Promise<void> {
+    if (enabled) {
+      const camPerm = await ensureNativeCameraPermission();
+      if (!camPerm.ok) {
+        throw new MediaPermissionError(camPerm.deniedPermission, camPerm.canAskAgain, camPerm.message);
+      }
+    }
     this.cameraEnabled = enabled;
     if (!this.room) return;
     await this.room.localParticipant.setCameraEnabled(enabled && !this.onHold);

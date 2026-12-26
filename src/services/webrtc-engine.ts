@@ -1,3 +1,5 @@
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
+import { getCameraPermissionsAsync, requestCameraPermissionsAsync } from 'expo-image-picker';
 import { Platform } from 'react-native';
 
 import type { AppSettings, CallKind } from '@/types';
@@ -14,14 +16,103 @@ import {
   type WebRtcStatsSnapshot,
 } from './webrtc-config';
 
+export class MediaPermissionError extends Error {
+  constructor(
+    public readonly deniedPermission: 'microphone' | 'camera',
+    public readonly canAskAgain: boolean,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'MediaPermissionError';
+  }
+}
+
+export async function ensureNativeMediaPermissions(kind: CallKind): Promise<
+  | { ok: true }
+  | {
+      ok: false;
+      deniedPermission: 'microphone' | 'camera';
+      canAskAgain: boolean;
+      message: string;
+    }
+> {
+  if (Platform.OS === 'web') return { ok: true };
+
+  try {
+    let micPerm = await getRecordingPermissionsAsync();
+    if (!micPerm.granted && micPerm.canAskAgain) {
+      micPerm = await requestRecordingPermissionsAsync();
+    }
+    if (!micPerm.granted) {
+      return {
+        ok: false,
+        deniedPermission: 'microphone',
+        canAskAgain: micPerm.canAskAgain,
+        message: 'Ứng dụng cần quyền truy cập Micro để thực hiện cuộc gọi.',
+      };
+    }
+
+    if (kind === 'video') {
+      let camPerm = await getCameraPermissionsAsync();
+      if (!camPerm.granted && camPerm.canAskAgain) {
+        camPerm = await requestCameraPermissionsAsync();
+      }
+      if (!camPerm.granted) {
+        return {
+          ok: false,
+          deniedPermission: 'camera',
+          canAskAgain: camPerm.canAskAgain,
+          message:
+            'Ứng dụng cần quyền truy cập Camera để gọi video. Bạn có thể mở Cài đặt để bật quyền hoặc tiếp tục chỉ gọi thoại.',
+        };
+      }
+    }
+  } catch {
+    // Proceed and let getUserMedia report concrete device errors if permission APIs fail.
+  }
+
+  return { ok: true };
+}
+
+export async function ensureNativeCameraPermission(): Promise<
+  | { ok: true }
+  | {
+      ok: false;
+      deniedPermission: 'camera';
+      canAskAgain: boolean;
+      message: string;
+    }
+> {
+  if (Platform.OS === 'web') return { ok: true };
+
+  try {
+    let camPerm = await getCameraPermissionsAsync();
+    if (!camPerm.granted && camPerm.canAskAgain) {
+      camPerm = await requestCameraPermissionsAsync();
+    }
+    if (!camPerm.granted) {
+      return {
+        ok: false,
+        deniedPermission: 'camera',
+        canAskAgain: camPerm.canAskAgain,
+        message:
+          'Ứng dụng cần quyền truy cập Camera để bật video. Bạn có thể mở Cài đặt để bật quyền hoặc tiếp tục chỉ gọi thoại.',
+      };
+    }
+  } catch {
+    // Fall through to getUserMedia.
+  }
+
+  return { ok: true };
+}
+
 export interface SignalingMessage {
   type:
     | 'call:offer'
     | 'call:answer'
     | 'call:ice'
     | 'call:hangup'
-    | 'call:media-state'
-    | 'call:screen-share';
+    | 'call:media-state';
   callId: string;
   payload: unknown;
 }
@@ -48,7 +139,13 @@ export interface StartP2pPeerOptions {
 
 export type AcquireMediaResult =
   | { ok: true; mode: WebRtcCapabilities['mode'] }
-  | { ok: false; reason: 'permission-denied' | 'unavailable'; message: string };
+  | {
+      ok: false;
+      reason: 'permission-denied' | 'unavailable';
+      deniedPermission?: 'microphone' | 'camera';
+      canAskAgain?: boolean;
+      message: string;
+    };
 
 interface MinimalTrack {
   kind: string;
@@ -90,6 +187,7 @@ interface MinimalPeerConnection {
   onicecandidate: ((event: { candidate: MinimalIceCandidate | null }) => void) | null;
   oniceconnectionstatechange: (() => void) | null;
   iceConnectionState: string;
+  signalingState?: string;
   addTrack: (track: MinimalTrack, stream: MinimalMediaStream) => MinimalSender;
   getSenders: () => MinimalSender[];
   createOffer: (options?: { iceRestart?: boolean }) => Promise<MinimalSessionDescription>;
@@ -145,6 +243,7 @@ interface NativeWebRtcRuntime {
 
 type StatsListener = (snapshot: WebRtcStatsSnapshot) => void;
 type StreamListener = () => void;
+type IceStateListener = (state: string) => void;
 
 let cachedNativeRuntime: NativeWebRtcRuntime | null | undefined;
 
@@ -242,10 +341,11 @@ function serializeCandidate(candidate: MinimalIceCandidate): IceCandidateJson {
 class WebRtcEngine {
   private localStream: MinimalMediaStream | null = null;
   private remoteStream: MinimalMediaStream | null = null;
-  private displayStream: MinimalMediaStream | null = null;
 
   // Real 1:1 P2P signaling peer state
   private peerPc: MinimalPeerConnection | null = null;
+  private videoSender: MinimalSender | null = null;
+  private makingOffer = false;
   private activeCallId: string | null = null;
   private isCaller = false;
   private signalingCallbacks: P2pSignalingCallbacks | null = null;
@@ -262,7 +362,7 @@ class WebRtcEngine {
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private statsListeners = new Set<StatsListener>();
   private streamListeners = new Set<StreamListener>();
-  private screenShareEndedCallback: (() => void) | null = null;
+  private iceStateListeners = new Set<IceStateListener>();
   private currentQuality: AppSettings['videoQuality'] = 'hd';
   private activeKind: CallKind = 'voice';
   private activeTransport: 'p2p' | 'sfu' | 'relay' = 'p2p';
@@ -296,12 +396,15 @@ class WebRtcEngine {
     return this.remoteStream;
   }
 
-  getDisplayStream(): unknown {
-    return this.displayStream;
-  }
-
   isP2pSignalingActive(): boolean {
     return Boolean(this.peerPc && this.activeCallId && this.signalingCallbacks);
+  }
+
+  onIceStateChange(listener: IceStateListener): () => void {
+    this.iceStateListeners.add(listener);
+    return () => {
+      this.iceStateListeners.delete(listener);
+    };
   }
 
   onStats(listener: StatsListener): () => void {
@@ -341,12 +444,23 @@ class WebRtcEngine {
     this.micOn = true;
     this.onHold = false;
 
+    const permCheck = await ensureNativeMediaPermissions(kind);
+    if (!permCheck.ok) {
+      return {
+        ok: false,
+        reason: 'permission-denied',
+        deniedPermission: permCheck.deniedPermission,
+        canAskAgain: permCheck.canAskAgain,
+        message: permCheck.message,
+      };
+    }
+
     const mediaDevices = getPlatformMediaDevices();
     if (!mediaDevices) {
       return {
         ok: false,
         reason: 'unavailable',
-        message: 'Media devices are not available in this runtime.',
+        message: 'Thiết bị chưa hỗ trợ truy cập Micro/Camera trong môi trường này.',
       };
     }
 
@@ -361,16 +475,37 @@ class WebRtcEngine {
     } catch (error) {
       const name = error instanceof Error ? error.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        if (kind === 'video') {
+          try {
+            const audioOnlyConstraints = buildMediaConstraints('voice', settings, facingMode);
+            const probeStream = await mediaDevices.getUserMedia(audioOnlyConstraints);
+            for (const track of probeStream.getTracks()) {
+              track.stop();
+            }
+            return {
+              ok: false,
+              reason: 'permission-denied',
+              deniedPermission: 'camera',
+              canAskAgain: Platform.OS === 'web',
+              message:
+                'Quyền truy cập Camera bị từ chối. Bạn có thể bật lại quyền hoặc tiếp tục chỉ gọi thoại.',
+            };
+          } catch {
+            // Audio was also denied.
+          }
+        }
         return {
           ok: false,
           reason: 'permission-denied',
-          message: 'Microphone or camera permission was denied.',
+          deniedPermission: 'microphone',
+          canAskAgain: Platform.OS === 'web',
+          message: 'Quyền truy cập Micro bị từ chối. Vui lòng cấp quyền để thực hiện cuộc gọi.',
         };
       }
       return {
         ok: false,
         reason: 'unavailable',
-        message: 'Unable to access microphone or camera.',
+        message: 'Không thể truy cập Micro hoặc Camera trên thiết bị.',
       };
     }
   }
@@ -401,6 +536,11 @@ class WebRtcEngine {
       void this.signalingCallbacks.sendIceCandidate(this.activeCallId, json).catch(() => {});
     };
 
+    pc.oniceconnectionstatechange = () => {
+      if (this.peerPc !== pc) return;
+      this.emitIceState(pc.iceConnectionState);
+    };
+
     pc.ontrack = (event) => {
       const incoming = event.streams?.[0];
       if (incoming) {
@@ -426,7 +566,10 @@ class WebRtcEngine {
 
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
-        pc.addTrack(track, this.localStream);
+        const sender = pc.addTrack(track, this.localStream);
+        if (track.kind === 'video') {
+          this.videoSender = sender;
+        }
       }
     }
 
@@ -436,6 +579,7 @@ class WebRtcEngine {
 
   async createAndSendOffer(options?: { iceRestart?: boolean }): Promise<boolean> {
     if (!this.peerPc || !this.activeCallId || !this.signalingCallbacks) return false;
+    this.makingOffer = true;
     try {
       if (options?.iceRestart) {
         this.peerPc.restartIce?.();
@@ -451,6 +595,8 @@ class WebRtcEngine {
       return false;
     } catch {
       return false;
+    } finally {
+      this.makingOffer = false;
     }
   }
 
@@ -459,6 +605,17 @@ class WebRtcEngine {
       return false;
     }
     try {
+      const offerCollision =
+        this.makingOffer ||
+        (Boolean(this.peerPc.signalingState) && this.peerPc.signalingState !== 'stable');
+      if (offerCollision) {
+        if (this.isCaller) {
+          // Impolite peer ignores colliding offer to prevent glare.
+          return false;
+        }
+        await this.peerPc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+      }
+
       await this.peerPc.setRemoteDescription(createSessionDescription('offer', sdp));
       this.hasRemoteDescription = true;
       await this.flushPendingIceCandidates();
@@ -567,6 +724,18 @@ class WebRtcEngine {
     if (mediaDevices) {
       const existingVideo = this.localStream?.getVideoTracks() ?? [];
       if (enabled && existingVideo.length === 0) {
+        const camPerm = await ensureNativeCameraPermission();
+        if (!camPerm.ok) {
+          this.cameraOn = false;
+          return {
+            ok: false,
+            reason: 'permission-denied',
+            deniedPermission: 'camera',
+            canAskAgain: camPerm.canAskAgain,
+            message: camPerm.message,
+          };
+        }
+
         try {
           const videoConstraints = buildMediaConstraints('video', settings, facingMode);
           const camStream = await mediaDevices.getUserMedia({
@@ -594,7 +763,10 @@ class WebRtcEngine {
             return {
               ok: false,
               reason: 'permission-denied',
-              message: 'Camera permission was denied.',
+              deniedPermission: 'camera',
+              canAskAgain: Platform.OS === 'web',
+              message:
+                'Quyền truy cập Camera bị từ chối. Bạn có thể mở Cài đặt để bật quyền hoặc tiếp tục chỉ gọi thoại.',
             };
           }
           return { ok: true, mode: 'mock' };
@@ -609,6 +781,31 @@ class WebRtcEngine {
     }
 
     return { ok: true, mode: 'mock' };
+  }
+
+  /**
+   * Fully stops the local video track and clears the sender so the hardware
+   * camera indicator turns off when downgrading to a voice-only call.
+   */
+  async stopVideoCapture(): Promise<void> {
+    this.cameraOn = false;
+    this.activeKind = 'voice';
+    const videoTracks = this.localStream?.getVideoTracks() ?? [];
+    if (videoTracks.length > 0) {
+      for (const track of videoTracks) {
+        track.stop();
+      }
+      const audioTracks = this.localStream?.getAudioTracks() ?? [];
+      this.localStream = audioTracks.length > 0 ? this.combineTracks(audioTracks) : null;
+    }
+
+    const targetPc = this.peerPc ?? this.senderPc;
+    const sender =
+      this.videoSender ?? targetPc?.getSenders().find((s) => s.track?.kind === 'video') ?? null;
+    if (sender) {
+      await sender.replaceTrack(null).catch(() => {});
+    }
+    this.emitStreamChange();
   }
 
   async switchCamera(
@@ -668,46 +865,6 @@ class WebRtcEngine {
     this.emitStreamChange();
   }
 
-  async startScreenShare(onEnded?: () => void): Promise<boolean> {
-    this.screenShareEndedCallback = onEnded ?? null;
-    const mediaDevices = getPlatformMediaDevices();
-
-    if (mediaDevices?.getDisplayMedia) {
-      try {
-        const display = await mediaDevices.getDisplayMedia({
-          video: { frameRate: { ideal: 24 } },
-          audio: false,
-        });
-        this.stopDisplayStreamOnly();
-        this.displayStream = display;
-        const displayTrack = display.getVideoTracks()[0];
-        if (displayTrack) {
-          displayTrack.onended = () => {
-            void this.stopScreenShare();
-            this.screenShareEndedCallback?.();
-          };
-          await this.rebindVideoTrack(displayTrack);
-        }
-        this.emitStreamChange();
-        return true;
-      } catch {
-        return false;
-      }
-    }
-
-    return Platform.OS === 'web' ? false : true;
-  }
-
-  async stopScreenShare(): Promise<void> {
-    this.stopDisplayStreamOnly();
-    const cameraTrack = this.localStream?.getVideoTracks()[0] ?? null;
-    if (cameraTrack) {
-      cameraTrack.enabled = this.cameraOn && !this.onHold;
-      await this.rebindVideoTrack(cameraTrack);
-    }
-    this.emitStreamChange();
-  }
-
   /**
    * Performs ICE restart.
    * Per backend rules, in P2P signaling mode ONLY the caller sends a new offer with iceRestart: true.
@@ -740,8 +897,6 @@ class WebRtcEngine {
 
   async dispose(): Promise<void> {
     this.stopStatsLoop();
-    this.screenShareEndedCallback = null;
-    this.stopDisplayStreamOnly();
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
         track.stop();
@@ -763,6 +918,8 @@ class WebRtcEngine {
   private closePeersOnly(): void {
     this.peerPc?.close();
     this.peerPc = null;
+    this.videoSender = null;
+    this.makingOffer = false;
     this.activeCallId = null;
     this.isCaller = false;
     this.signalingCallbacks = null;
@@ -795,16 +952,6 @@ class WebRtcEngine {
       }
     }
     this.localStream = stream;
-  }
-
-  private stopDisplayStreamOnly(): void {
-    if (this.displayStream) {
-      for (const track of this.displayStream.getTracks()) {
-        track.onended = null;
-        track.stop();
-      }
-      this.displayStream = null;
-    }
   }
 
   private combineTracks(tracks: MinimalTrack[]): MinimalMediaStream {
@@ -872,13 +1019,16 @@ class WebRtcEngine {
     const targetPc = this.peerPc ?? this.senderPc;
     if (!targetPc || !this.localStream) return;
 
-    const videoSender = targetPc.getSenders().find((s) => s.track?.kind === 'video');
+    const videoSender =
+      this.videoSender ?? targetPc.getSenders().find((s) => s.track?.kind === 'video') ?? null;
     if (videoSender) {
+      this.videoSender = videoSender;
       await videoSender.replaceTrack(nextTrack).catch(() => {});
       return;
     }
 
-    targetPc.addTrack(nextTrack, this.localStream);
+    const sender = targetPc.addTrack(nextTrack, this.localStream);
+    this.videoSender = sender;
     if (this.peerPc) {
       await this.createAndSendOffer();
     } else {
@@ -1076,6 +1226,12 @@ class WebRtcEngine {
   private emitStreamChange(): void {
     for (const listener of this.streamListeners) {
       listener();
+    }
+  }
+
+  private emitIceState(state: string): void {
+    for (const listener of this.iceStateListeners) {
+      listener(state);
     }
   }
 }

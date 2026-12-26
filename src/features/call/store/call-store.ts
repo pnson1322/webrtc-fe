@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { create } from 'zustand';
 
 import { useSettingsStore } from '@/features/settings/settings-store';
@@ -5,29 +6,32 @@ import {
   currentUser,
   hoangPhuc,
   lanAnh,
-  minhKhoa,
   mockCallLogs,
+  minhKhoa,
   thuHa,
 } from '@/mocks';
-import { callService, isRealCallBackendActive } from '@/services/call';
+import { callService, isApiCallEnabled } from '@/services/call';
 import { callAudioSession } from '@/services/call-audio-session';
 import { callNotificationsService } from '@/services/call-notifications';
 import { callRingtoneService } from '@/services/call-ringtone';
+import { CallSocketError } from '@/services/calls-socket';
 import {
   liveKitGroupEngine,
   type LiveKitParticipantSnapshot,
 } from '@/services/livekit-group-engine';
-import { webRtcEngine } from '@/services/webrtc-engine';
+import { MediaPermissionError, webRtcEngine } from '@/services/webrtc-engine';
 import { colors } from '@/theme';
 import type { CallKind, CallLog, User } from '@/types';
 
 import type {
   ActiveMediaPhase,
-  CallFeedbackTag,
+  CallBusyAction,
   CallMetrics,
   CallParticipant,
   CallPhase,
   CallSummary,
+  OutgoingStatus,
+  PermissionDeniedState,
 } from '../types';
 
 const TILE_PALETTE = ['#2A2142', '#3A2A1C', '#3A1F1C', '#1E3245', '#1F332B'] as const;
@@ -37,10 +41,7 @@ function tileColorForIndex(index: number) {
 }
 
 function buildGroupParticipants(members: User[], selfUser: User): CallParticipant[] {
-  const uniqueMembers = [
-    ...members.filter((m) => m.id !== selfUser.id),
-    selfUser,
-  ];
+  const uniqueMembers = [...members.filter((m) => m.id !== selfUser.id), selfUser];
   return uniqueMembers.map((member, index) => ({
     user: member,
     isSelf: member.id === selfUser.id,
@@ -56,7 +57,7 @@ function buildDirectParticipants(peer: User, selfUser: User, videoOn: boolean): 
     {
       user: peer,
       isSelf: false,
-      isSpeaking: true,
+      isSpeaking: false,
       micEnabled: true,
       cameraEnabled: videoOn,
       tileBg: '#1E3245',
@@ -94,6 +95,47 @@ function mapLiveKitSnapshotsToParticipants(
 
 const DEFAULT_GROUP_MEMBERS: User[] = [minhKhoa, thuHa, hoangPhuc];
 
+const EMPTY_PEER: User = {
+  id: '',
+  username: '',
+  displayName: 'Người dùng',
+  avatarColor: colors.sky,
+  isOnline: false,
+};
+
+const EMPTY_PERMISSION_STATE: PermissionDeniedState = {
+  visible: false,
+  permission: 'camera',
+  canAskAgain: true,
+  reason: '',
+  context: 'in-call',
+};
+
+const DEFAULT_METRICS: CallMetrics = {
+  resolution: 'Opus',
+  transport: 'p2p',
+  latencyMs: 0,
+  packetLossPct: 0,
+  qualityLabel: 'Đang kết nối',
+};
+
+let sessionSeq = 0;
+
+function isLivePhase(phase: CallPhase): boolean {
+  return phase !== 'idle' && phase !== 'ended';
+}
+
+function resolveEndReasonCode(error: unknown): string {
+  if (error instanceof CallSocketError) {
+    return error.code;
+  }
+  return 'internal_error';
+}
+
+function isMediaPermissionError(error: unknown): error is MediaPermissionError {
+  return error instanceof MediaPermissionError;
+}
+
 interface StartOutgoingInput {
   conversationId?: string;
   peer?: User;
@@ -103,16 +145,10 @@ interface StartOutgoingInput {
   selfUser?: User;
 }
 
-interface SimulateIncomingInput {
-  conversationId?: string;
-  peer?: User;
-  kind?: CallKind;
-  selfUser?: User;
-}
-
 interface StartGroupInput {
   conversationId?: string;
   title?: string;
+  kind?: CallKind;
   members?: User[];
   selfUser?: User;
 }
@@ -120,6 +156,9 @@ interface StartGroupInput {
 interface CallStoreState {
   phase: CallPhase;
   previousActivePhase: ActiveMediaPhase;
+  outgoingStatus: OutgoingStatus;
+  isConnectingGroup: boolean;
+  busyAction: CallBusyAction;
   callId: string;
   conversationId: string;
   title: string;
@@ -137,10 +176,9 @@ interface CallStoreState {
   speakerOn: boolean;
   isOnHold: boolean;
   cameraFacing: 'front' | 'back';
-  isScreenSharing: boolean;
-  permissionModalVisible: boolean;
-  permissionReason: string;
+  permissionState: PermissionDeniedState;
   reminderNotice: string | null;
+  connectedAtMs: number | null;
   durationSec: number;
   audioLevel: number;
   metrics: CallMetrics;
@@ -148,18 +186,17 @@ interface CallStoreState {
   maxReconnectAttempts: number;
   streamVersion: number;
   lastSummary: CallSummary | null;
-  feedbackStars: number;
-  feedbackTags: CallFeedbackTag[];
-  feedbackSubmitted: boolean;
   callHistory: CallLog[];
 
   ensureSessionForPhase: (phase: Exclude<CallPhase, 'idle'>, selfUser?: User) => void;
   startOutgoingCall: (input?: StartOutgoingInput) => Promise<void>;
-  simulateIncomingCall: (input?: SimulateIncomingInput) => void;
   startGroupCall: (input?: StartGroupInput) => Promise<void>;
   connectOutgoingCall: (targetKind?: CallKind) => Promise<void>;
   acceptIncomingCall: (mode: 'video' | 'voice') => Promise<void>;
   declineIncomingCall: () => Promise<void>;
+  silenceIncomingGroupRing: () => void;
+  cancelOutgoingCall: () => Promise<void>;
+  resetToIdle: () => void;
   toggleMic: () => Promise<void>;
   toggleCamera: () => Promise<boolean>;
   switchCamera: () => Promise<void>;
@@ -167,17 +204,11 @@ interface CallStoreState {
   toggleHold: () => Promise<void>;
   upgradeToVideo: () => Promise<boolean>;
   downgradeToVoice: () => Promise<void>;
-  switchLayout: (mode: 'group' | '1-1') => void;
-  startScreenShare: () => Promise<boolean>;
-  stopScreenShare: () => Promise<void>;
   triggerReconnect: () => void;
   completeReconnect: () => Promise<void>;
   advanceReconnectAttempt: () => void;
-  endCurrentCall: () => Promise<void>;
-  setFeedbackStars: (stars: number) => void;
-  toggleFeedbackTag: (tag: CallFeedbackTag) => void;
-  submitFeedback: () => Promise<void>;
-  tickTimer: () => void;
+  endCurrentCall: (overrideReason?: string) => Promise<void>;
+  syncDurationFromClock: () => void;
   applyEngineStats: (stats: {
     resolution: string;
     transport: 'p2p' | 'sfu' | 'relay';
@@ -186,9 +217,7 @@ interface CallStoreState {
     audioLevel: number;
   }) => void;
   bumpStreamVersion: () => void;
-  rotateActiveSpeaker: (userId?: string) => void;
   closePermissionModal: () => void;
-  triggerPermissionDeniedDemo: () => void;
   setReminderNotice: (notice: string | null) => void;
   refreshCallHistory: () => Promise<void>;
   receiveIncomingCall: (input: {
@@ -213,65 +242,49 @@ interface CallStoreState {
   handleSessionReplaced: () => Promise<boolean>;
 }
 
-const DEFAULT_PEER: User = { ...lanAnh, avatarColor: colors.sky };
+const DEMO_PEER: User = { ...lanAnh, avatarColor: colors.sky };
 
 export const useCallStore = create<CallStoreState>()((set, get) => ({
   phase: 'idle',
   previousActivePhase: 'video',
-  callId: 'mock-call-initial',
-  conversationId: 'lan-anh',
-  title: DEFAULT_PEER.displayName,
-  peer: DEFAULT_PEER,
+  outgoingStatus: 'connecting',
+  isConnectingGroup: false,
+  busyAction: null,
+  callId: '',
+  conversationId: '',
+  title: '',
+  peer: EMPTY_PEER,
   isGroup: false,
-  kind: 'video',
-  engineMode: 'mock',
-  participants: buildDirectParticipants(DEFAULT_PEER, currentUser, true),
+  kind: 'voice',
+  engineMode: isApiCallEnabled ? 'signaling' : 'mock',
+  participants: [],
   micEnabled: true,
   cameraEnabled: false,
   remoteMicEnabled: true,
-  remoteCameraEnabled: true,
+  remoteCameraEnabled: false,
   isCaller: false,
   endReason: null,
   speakerOn: true,
   isOnHold: false,
   cameraFacing: 'front',
-  isScreenSharing: false,
-  permissionModalVisible: false,
-  permissionReason: '',
+  permissionState: EMPTY_PERMISSION_STATE,
   reminderNotice: null,
-  durationSec: 127,
-  audioLevel: 0.55,
-  metrics: {
-    resolution: 'HD 720p',
-    transport: 'p2p',
-    latencyMs: 48,
-    packetLossPct: 0,
-    qualityLabel: 'Kết nối tốt',
-  },
-  reconnectAttempt: 2,
+  connectedAtMs: null,
+  durationSec: 0,
+  audioLevel: 0,
+  metrics: DEFAULT_METRICS,
+  reconnectAttempt: 1,
   maxReconnectAttempts: 5,
   streamVersion: 0,
-  lastSummary: {
-    callId: 'mock-call-initial',
-    conversationId: 'lan-anh',
-    peerName: DEFAULT_PEER.displayName,
-    peerAvatarColor: colors.sky,
-    kind: 'video',
-    isGroup: false,
-    durationSec: 768,
-    resolution: 'HD 720p',
-    transport: 'p2p',
-    avgLatencyMs: 48,
-  },
-  feedbackStars: 4,
-  feedbackTags: ['Âm thanh rõ', 'Hình mượt'],
-  feedbackSubmitted: false,
-  callHistory: [...mockCallLogs],
+  lastSummary: null,
+  callHistory: isApiCallEnabled ? [] : [...mockCallLogs],
 
   ensureSessionForPhase: (phase, selfUser = currentUser) => {
+    // Never inject fake demo data when connected to a real backend.
+    if (isApiCallEnabled) return;
+
     const state = get();
     if (state.phase === phase) return;
-    if (isRealCallBackendActive() && state.phase !== 'idle') return;
 
     if (phase === 'incoming') {
       const caller: User = { ...thuHa, avatarColor: colors.peach };
@@ -288,7 +301,7 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
         cameraEnabled: true,
         speakerOn: true,
         isOnHold: false,
-        isScreenSharing: false,
+        connectedAtMs: null,
         durationSec: 0,
         reminderNotice: null,
       });
@@ -298,18 +311,19 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     if (phase === 'outgoing') {
       set({
         phase: 'outgoing',
+        outgoingStatus: 'ringing',
         callId: `mock-out-${Date.now()}`,
         conversationId: 'lan-anh',
-        title: DEFAULT_PEER.displayName,
-        peer: DEFAULT_PEER,
+        title: DEMO_PEER.displayName,
+        peer: DEMO_PEER,
         isGroup: false,
         kind: 'voice',
-        participants: buildDirectParticipants(DEFAULT_PEER, selfUser, false),
+        participants: buildDirectParticipants(DEMO_PEER, selfUser, false),
         micEnabled: true,
         cameraEnabled: false,
         speakerOn: false,
         isOnHold: false,
-        isScreenSharing: false,
+        connectedAtMs: null,
         durationSec: 0,
         reminderNotice: null,
       });
@@ -320,14 +334,13 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       set({
         phase: 'voice',
         previousActivePhase: 'voice',
-        title: state.isGroup ? state.title : DEFAULT_PEER.displayName,
-        peer: state.peer ?? DEFAULT_PEER,
+        title: state.title || DEMO_PEER.displayName,
+        peer: state.peer.id ? state.peer : DEMO_PEER,
         isGroup: false,
         kind: 'voice',
         speakerOn: true,
         cameraEnabled: false,
-        isScreenSharing: false,
-        durationSec: state.durationSec > 0 ? state.durationSec : 127,
+        connectedAtMs: state.connectedAtMs ?? Date.now(),
         metrics: { ...state.metrics, transport: 'p2p', qualityLabel: 'Kết nối tốt' },
       });
       return;
@@ -337,24 +350,19 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       set({
         phase: 'video',
         previousActivePhase: 'video',
-        title: DEFAULT_PEER.displayName,
-        peer: DEFAULT_PEER,
+        title: state.title || DEMO_PEER.displayName,
+        peer: state.peer.id ? state.peer : DEMO_PEER,
         isGroup: false,
         kind: 'video',
         cameraEnabled: true,
         speakerOn: true,
-        isScreenSharing: false,
-        durationSec: state.durationSec > 0 ? state.durationSec : 312,
+        connectedAtMs: state.connectedAtMs ?? Date.now(),
         metrics: { ...state.metrics, resolution: 'HD 720p', transport: 'p2p' },
       });
       return;
     }
 
     if (phase === 'group') {
-      const members =
-        state.isGroup && state.participants.length >= 3
-          ? state.participants.map((p) => p.user)
-          : DEFAULT_GROUP_MEMBERS;
       set({
         phase: 'group',
         previousActivePhase: 'group',
@@ -364,9 +372,8 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
         kind: 'video',
         cameraEnabled: true,
         speakerOn: true,
-        isScreenSharing: false,
-        participants: buildGroupParticipants(members, selfUser),
-        durationSec: state.durationSec > 0 ? state.durationSec : 312,
+        participants: buildGroupParticipants(DEFAULT_GROUP_MEMBERS, selfUser),
+        connectedAtMs: state.connectedAtMs ?? Date.now(),
         metrics: { ...state.metrics, transport: 'sfu', resolution: 'HD 720p' },
       });
       return;
@@ -375,11 +382,6 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     if (phase === 'reconnecting') {
       set({
         phase: 'reconnecting',
-        previousActivePhase:
-          state.phase === 'voice' || state.phase === 'video' || state.phase === 'group'
-            ? state.phase
-            : state.previousActivePhase,
-        durationSec: state.durationSec > 0 ? state.durationSec : 314,
         reconnectAttempt: 2,
         metrics: {
           ...state.metrics,
@@ -388,59 +390,38 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
           qualityLabel: 'Mạng yếu',
         },
       });
-      return;
-    }
-
-    if (phase === 'screen-share') {
-      set({
-        phase: 'screen-share',
-        isScreenSharing: true,
-        durationSec: state.durationSec > 0 ? state.durationSec : 511,
-      });
-      return;
-    }
-
-    if (phase === 'ended') {
-      set({
-        phase: 'ended',
-        isScreenSharing: false,
-        lastSummary: state.lastSummary ?? {
-          callId: state.callId,
-          conversationId: state.conversationId,
-          peerName: state.title || DEFAULT_PEER.displayName,
-          peerAvatarColor: state.peer.avatarColor,
-          kind: state.kind,
-          isGroup: state.isGroup,
-          durationSec: 768,
-          resolution: 'HD 720p',
-          transport: state.isGroup ? 'sfu' : 'p2p',
-          avgLatencyMs: 48,
-        },
-      });
     }
   },
 
   startOutgoingCall: async (input = {}) => {
+    const current = get();
     const selfUser = input.selfUser ?? currentUser;
-    const peer = input.peer ?? DEFAULT_PEER;
     const isGroup = Boolean(input.isGroup);
     const kind: CallKind = input.kind ?? 'voice';
-    const conversationId = input.conversationId ?? (isGroup ? 'du-an-q4' : peer.id);
-    const title = input.title ?? (isGroup ? 'Nhóm Dự án Q4' : peer.displayName);
+    const peer = input.peer ?? (isApiCallEnabled ? EMPTY_PEER : DEMO_PEER);
+    const conversationId = input.conversationId ?? peer.id;
+    const title = input.title ?? peer.displayName;
 
-    await webRtcEngine.dispose();
-    const useRealBackend = isRealCallBackendActive();
-    const active = await callService.startCall(conversationId, kind, { isGroup, speakerOn: true });
+    // Prevent starting a second call while one is already live.
+    if (isLivePhase(current.phase)) {
+      return;
+    }
+
+    const mySeq = ++sessionSeq;
     const nextParticipants = isGroup
-      ? useRealBackend
-        ? mapLiveKitSnapshotsToParticipants(liveKitGroupEngine.getParticipantsSnapshot())
+      ? isApiCallEnabled
+        ? []
         : buildGroupParticipants(DEFAULT_GROUP_MEMBERS, selfUser)
       : buildDirectParticipants(peer, selfUser, kind === 'video');
 
+    // Update UI immediately so navigation to /call/outgoing has zero lag.
     set({
       phase: 'outgoing',
       previousActivePhase: isGroup ? 'group' : kind,
-      callId: active.callId,
+      outgoingStatus: 'connecting',
+      isConnectingGroup: isGroup,
+      busyAction: 'starting',
+      callId: '',
       conversationId,
       title,
       peer,
@@ -453,101 +434,222 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       cameraEnabled: kind === 'video',
       remoteMicEnabled: true,
       remoteCameraEnabled: kind === 'video',
-      speakerOn: true,
+      speakerOn: kind === 'video' || isGroup,
       isOnHold: false,
-      isScreenSharing: false,
+      connectedAtMs: null,
       durationSec: 0,
+      audioLevel: 0,
       reconnectAttempt: 1,
-      feedbackSubmitted: false,
       reminderNotice: null,
+      permissionState: EMPTY_PERMISSION_STATE,
+      lastSummary: null,
       metrics: {
         resolution: kind === 'video' ? 'HD 720p' : 'Opus',
         transport: isGroup ? 'sfu' : 'p2p',
-        latencyMs: 48,
+        latencyMs: 0,
         packetLossPct: 0,
-        qualityLabel: 'Kết nối tốt',
+        qualityLabel: 'Đang kết nối',
       },
     });
+
+    void (async () => {
+      try {
+        const active = await callService.startCall(conversationId, kind, {
+          isGroup,
+          speakerOn: kind === 'video' || isGroup,
+        });
+        if (mySeq !== sessionSeq) return;
+
+        set({
+          callId: active.callId,
+          outgoingStatus: 'ringing',
+          busyAction: null,
+          isConnectingGroup: false,
+          engineMode: isApiCallEnabled ? 'signaling' : 'mock',
+        });
+      } catch (error) {
+        if (mySeq !== sessionSeq) return;
+
+        if (isMediaPermissionError(error)) {
+          set({
+            busyAction: null,
+            outgoingStatus: 'connecting',
+            permissionState: {
+              visible: true,
+              permission: error.deniedPermission,
+              canAskAgain: error.canAskAgain,
+              reason: error.message,
+              context: 'outgoing',
+            },
+          });
+          return;
+        }
+
+        const reason = resolveEndReasonCode(error);
+        const state = get();
+        const summary: CallSummary = {
+          callId: state.callId,
+          conversationId: state.conversationId,
+          peerName: state.title || state.peer.displayName,
+          peerAvatarColor: state.peer.avatarColor,
+          kind: state.kind,
+          isGroup: state.isGroup,
+          wasConnected: false,
+          endReason: reason,
+          durationSec: 0,
+          resolution: state.metrics.resolution,
+          transport: state.metrics.transport,
+          avgLatencyMs: 0,
+        };
+
+        set({
+          phase: 'ended',
+          busyAction: null,
+          isConnectingGroup: false,
+          endReason: reason,
+          lastSummary: summary,
+          connectedAtMs: null,
+          durationSec: 0,
+        });
+        router.replace('/call/ended');
+      }
+    })();
   },
 
-  simulateIncomingCall: (input = {}) => {
+  startGroupCall: async (input = {}) => {
+    const current = get();
     const selfUser = input.selfUser ?? currentUser;
-    const peer = input.peer ?? { ...thuHa, avatarColor: colors.peach };
-    const kind = input.kind ?? 'video';
-    const conversationId = input.conversationId ?? 'thu-ha';
+    const kind: CallKind = input.kind ?? 'video';
+    const members = input.members ?? (isApiCallEnabled ? [] : DEFAULT_GROUP_MEMBERS);
+    const conversationId = input.conversationId ?? '';
+    const title = input.title ?? 'Cuộc gọi nhóm';
 
+    // If the user is already in this group call, keep it alive instead of re-entering.
+    if (isLivePhase(current.phase)) {
+      return;
+    }
+
+    const mySeq = ++sessionSeq;
+
+    // Switch immediately to the group screen with a connecting indicator.
     set({
-      phase: 'incoming',
-      previousActivePhase: kind,
-      callId: `mock-in-${Date.now()}`,
+      phase: 'group',
+      previousActivePhase: 'group',
+      isConnectingGroup: true,
+      busyAction: 'starting',
+      callId: '',
       conversationId,
-      title: peer.displayName,
-      peer,
-      isGroup: false,
+      title,
+      peer: members[0] ?? EMPTY_PEER,
+      isGroup: true,
+      isCaller: true,
+      endReason: null,
       kind,
-      participants: buildDirectParticipants(peer, selfUser, kind === 'video'),
+      participants: isApiCallEnabled ? [] : buildGroupParticipants(members, selfUser),
       micEnabled: true,
       cameraEnabled: kind === 'video',
       speakerOn: true,
       isOnHold: false,
-      isScreenSharing: false,
+      connectedAtMs: null,
       durationSec: 0,
-      reminderNotice: null,
-      feedbackSubmitted: false,
-    });
-  },
-
-  startGroupCall: async (input = {}) => {
-    const selfUser = input.selfUser ?? currentUser;
-    const members = input.members ?? DEFAULT_GROUP_MEMBERS;
-    const conversationId = input.conversationId ?? 'du-an-q4';
-    const title = input.title ?? 'Nhóm Dự án Q4';
-    const settings = useSettingsStore.getState().settings;
-
-    await webRtcEngine.dispose();
-    const active = await callService.startCall(conversationId, 'video', {
-      isGroup: true,
-      speakerOn: true,
-    });
-    webRtcEngine.setTransportKind('sfu');
-    const useRealBackend = isRealCallBackendActive();
-    const mediaResult = useRealBackend
-      ? ({ ok: true, mode: 'signaling' } as const)
-      : await webRtcEngine.startSession('video', settings, get().cameraFacing);
-
-    set({
-      phase: 'group',
-      previousActivePhase: 'group',
-      callId: active.callId,
-      conversationId,
-      title,
-      peer: members[0] ?? DEFAULT_PEER,
-      isGroup: true,
-      isCaller: true,
-      endReason: null,
-      kind: 'video',
-      engineMode: mediaResult.ok ? mediaResult.mode : 'mock',
-      participants: useRealBackend
-        ? mapLiveKitSnapshotsToParticipants(liveKitGroupEngine.getParticipantsSnapshot())
-        : buildGroupParticipants(members, selfUser),
-      micEnabled: true,
-      cameraEnabled: true,
-      speakerOn: true,
-      isOnHold: false,
-      isScreenSharing: false,
-      durationSec: 0,
-      streamVersion: get().streamVersion + 1,
+      audioLevel: 0,
+      permissionState: EMPTY_PERMISSION_STATE,
+      lastSummary: null,
       metrics: {
-        resolution: 'HD 720p',
+        resolution: kind === 'video' ? 'HD 720p' : 'Opus',
         transport: 'sfu',
-        latencyMs: 46,
+        latencyMs: 0,
         packetLossPct: 0,
-        qualityLabel: 'Kết nối tốt',
+        qualityLabel: 'Đang kết nối',
       },
     });
+
+    void (async () => {
+      try {
+        const active = await callService.startCall(conversationId, kind, {
+          isGroup: true,
+          speakerOn: true,
+        });
+        if (mySeq !== sessionSeq) return;
+
+        webRtcEngine.setTransportKind('sfu');
+        if (!isApiCallEnabled) {
+          const settings = useSettingsStore.getState().settings;
+          await webRtcEngine.startSession(kind, settings, get().cameraFacing);
+        }
+
+        const liveParticipants = isApiCallEnabled
+          ? mapLiveKitSnapshotsToParticipants(liveKitGroupEngine.getParticipantsSnapshot())
+          : buildGroupParticipants(members, selfUser);
+
+        set({
+          callId: active.callId,
+          isConnectingGroup: false,
+          busyAction: null,
+          engineMode: isApiCallEnabled ? 'signaling' : 'mock',
+          participants: liveParticipants,
+          connectedAtMs: Date.now(),
+          durationSec: 0,
+          streamVersion: get().streamVersion + 1,
+          metrics: {
+            resolution: kind === 'video' ? 'HD 720p' : 'Opus',
+            transport: 'sfu',
+            latencyMs: 0,
+            packetLossPct: 0,
+            qualityLabel: 'Kết nối tốt',
+          },
+        });
+      } catch (error) {
+        if (mySeq !== sessionSeq) return;
+
+        if (isMediaPermissionError(error)) {
+          set({
+            busyAction: null,
+            isConnectingGroup: false,
+            permissionState: {
+              visible: true,
+              permission: error.deniedPermission,
+              canAskAgain: error.canAskAgain,
+              reason: error.message,
+              context: 'in-call',
+            },
+          });
+          return;
+        }
+
+        const reason = resolveEndReasonCode(error);
+        const state = get();
+        const summary: CallSummary = {
+          callId: state.callId,
+          conversationId: state.conversationId,
+          peerName: state.title,
+          peerAvatarColor: colors.mint,
+          kind: state.kind,
+          isGroup: true,
+          wasConnected: false,
+          endReason: reason,
+          durationSec: 0,
+          resolution: state.metrics.resolution,
+          transport: 'sfu',
+          avgLatencyMs: 0,
+        };
+
+        set({
+          phase: 'ended',
+          busyAction: null,
+          isConnectingGroup: false,
+          endReason: reason,
+          lastSummary: summary,
+          connectedAtMs: null,
+          durationSec: 0,
+        });
+        router.replace('/call/ended');
+      }
+    })();
   },
 
   connectOutgoingCall: async (targetKind) => {
+    if (isApiCallEnabled) return;
     callRingtoneService.stop();
     const state = get();
     const effectiveKind = targetKind ?? (state.cameraEnabled ? 'video' : state.kind);
@@ -562,8 +664,13 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
 
     if (!mediaResult.ok && mediaResult.reason === 'permission-denied') {
       set({
-        permissionModalVisible: true,
-        permissionReason: mediaResult.message,
+        permissionState: {
+          visible: true,
+          permission: mediaResult.deniedPermission ?? 'camera',
+          canAskAgain: mediaResult.canAskAgain ?? true,
+          reason: mediaResult.message,
+          context: 'outgoing',
+        },
       });
       return;
     }
@@ -582,253 +689,397 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       cameraEnabled: effectiveKind === 'video',
       speakerOn: effectiveKind === 'video' ? true : state.speakerOn,
       engineMode: mediaResult.ok ? mediaResult.mode : 'mock',
-      durationSec: 1,
+      connectedAtMs: Date.now(),
+      durationSec: 0,
       streamVersion: get().streamVersion + 1,
     });
   },
 
   acceptIncomingCall: async (mode) => {
+    const state = get();
+    if (state.busyAction === 'accepting' || state.busyAction === 'ending') return;
+
+    const mySeq = sessionSeq;
     callRingtoneService.stop();
     void callNotificationsService.dismissIncomingCallNotification();
+    set({ busyAction: 'accepting', permissionState: EMPTY_PERMISSION_STATE });
 
-    const state = get();
-    const settings = useSettingsStore.getState().settings;
-    const useRealBackend = isRealCallBackendActive();
-
-    await callService.acceptCall(state.callId, {
-      isGroup: state.isGroup,
-      kind: mode,
-      conversationId: state.conversationId,
-      speakerOn: true,
-    });
-
-    webRtcEngine.setTransportKind(state.isGroup ? 'sfu' : 'p2p');
-    const mediaResult = useRealBackend
-      ? ({ ok: true, mode: 'signaling' } as const)
-      : await webRtcEngine.startSession(mode, settings, state.cameraFacing);
-
-    if (!mediaResult.ok && mediaResult.reason === 'permission-denied') {
-      set({
-        permissionModalVisible: true,
-        permissionReason: mediaResult.message,
+    try {
+      await callService.acceptCall(state.callId, {
+        isGroup: state.isGroup,
+        kind: mode,
+        conversationId: state.conversationId,
+        speakerOn: true,
       });
-      return;
-    }
 
-    const nextPhase: ActiveMediaPhase = state.isGroup ? 'group' : mode;
-    set({
-      phase: nextPhase,
-      previousActivePhase: nextPhase,
-      kind: mode,
-      cameraEnabled: mode === 'video',
-      speakerOn: true,
-      micEnabled: true,
-      participants:
-        state.isGroup && useRealBackend
-          ? mapLiveKitSnapshotsToParticipants(liveKitGroupEngine.getParticipantsSnapshot())
-          : state.participants,
-      engineMode: mediaResult.ok ? mediaResult.mode : 'mock',
-      durationSec: 1,
-      streamVersion: get().streamVersion + 1,
-    });
+      if (mySeq !== sessionSeq) return;
+
+      webRtcEngine.setTransportKind(state.isGroup ? 'sfu' : 'p2p');
+      if (!isApiCallEnabled) {
+        const settings = useSettingsStore.getState().settings;
+        const mediaResult = await webRtcEngine.startSession(mode, settings, state.cameraFacing);
+        if (!mediaResult.ok && mediaResult.reason === 'permission-denied') {
+          set({
+            busyAction: null,
+            permissionState: {
+              visible: true,
+              permission: mediaResult.deniedPermission ?? 'camera',
+              canAskAgain: mediaResult.canAskAgain ?? true,
+              reason: mediaResult.message,
+              context: 'incoming',
+            },
+          });
+          return;
+        }
+      }
+
+      const nextPhase: ActiveMediaPhase = state.isGroup ? 'group' : mode;
+      set({
+        phase: nextPhase,
+        previousActivePhase: nextPhase,
+        busyAction: null,
+        kind: mode,
+        cameraEnabled: mode === 'video',
+        speakerOn: true,
+        micEnabled: true,
+        participants:
+          state.isGroup && isApiCallEnabled
+            ? mapLiveKitSnapshotsToParticipants(liveKitGroupEngine.getParticipantsSnapshot())
+            : state.participants,
+        engineMode: isApiCallEnabled ? 'signaling' : 'mock',
+        connectedAtMs: Date.now(),
+        durationSec: 0,
+        streamVersion: get().streamVersion + 1,
+        metrics: {
+          resolution: mode === 'video' ? 'HD 720p' : 'Opus',
+          transport: state.isGroup ? 'sfu' : 'p2p',
+          latencyMs: 0,
+          packetLossPct: 0,
+          qualityLabel: 'Kết nối tốt',
+        },
+      });
+    } catch (error) {
+      if (mySeq !== sessionSeq) return;
+
+      if (isMediaPermissionError(error)) {
+        set({
+          busyAction: null,
+          permissionState: {
+            visible: true,
+            permission: error.deniedPermission,
+            canAskAgain: error.canAskAgain,
+            reason: error.message,
+            context: 'incoming',
+          },
+        });
+        return;
+      }
+
+      const reason = resolveEndReasonCode(error);
+      set({
+        phase: 'ended',
+        busyAction: null,
+        endReason: reason,
+        connectedAtMs: null,
+        durationSec: 0,
+        lastSummary: {
+          callId: state.callId,
+          conversationId: state.conversationId,
+          peerName: state.title || state.peer.displayName,
+          peerAvatarColor: state.peer.avatarColor,
+          kind: mode,
+          isGroup: state.isGroup,
+          wasConnected: false,
+          endReason: reason,
+          durationSec: 0,
+          resolution: state.metrics.resolution,
+          transport: state.isGroup ? 'sfu' : 'p2p',
+          avgLatencyMs: 0,
+        },
+      });
+      router.replace('/call/ended');
+    }
   },
 
   declineIncomingCall: async () => {
+    const state = get();
+    if (state.busyAction === 'ending') return;
+
+    sessionSeq += 1;
+    set({ busyAction: 'ending' });
     callRingtoneService.stop();
     void callNotificationsService.dismissIncomingCallNotification();
-    const state = get();
-    await callService.declineCall(state.callId, { isGroup: state.isGroup });
+
+    await callService.declineCall(state.callId, { isGroup: state.isGroup }).catch(() => {});
     await webRtcEngine.dispose();
-    const history = await callService.getCallHistory();
+
     set({
-      phase: 'ended',
-      callHistory: history,
-      lastSummary: {
-        callId: state.callId,
+      phase: 'idle',
+      busyAction: null,
+      callId: '',
+      endReason: null,
+      connectedAtMs: null,
+      durationSec: 0,
+      audioLevel: 0,
+      permissionState: EMPTY_PERMISSION_STATE,
+    });
+  },
+
+  silenceIncomingGroupRing: () => {
+    const state = get();
+    if (!state.isGroup || state.phase !== 'incoming') return;
+    sessionSeq += 1;
+    callRingtoneService.stop();
+    void callNotificationsService.dismissIncomingCallNotification();
+    set({
+      phase: 'idle',
+      busyAction: null,
+      callId: '',
+      connectedAtMs: null,
+      durationSec: 0,
+      audioLevel: 0,
+      permissionState: EMPTY_PERMISSION_STATE,
+    });
+  },
+
+  cancelOutgoingCall: async () => {
+    const state = get();
+    if (state.busyAction === 'ending') return;
+
+    sessionSeq += 1;
+    set({ busyAction: 'ending' });
+    callRingtoneService.stop();
+    void callNotificationsService.dismissIncomingCallNotification();
+
+    await webRtcEngine.dispose();
+    await callService
+      .endCall(state.callId, {
         conversationId: state.conversationId,
-        peerName: state.title,
-        peerAvatarColor: state.peer.avatarColor,
         kind: state.kind,
         isGroup: state.isGroup,
         durationSec: 0,
-        resolution: state.metrics.resolution,
-        transport: state.metrics.transport,
-        avgLatencyMs: state.metrics.latencyMs,
-      },
+      })
+      .catch(() => {});
+
+    set({
+      phase: 'idle',
+      outgoingStatus: 'connecting',
+      isConnectingGroup: false,
+      busyAction: null,
+      callId: '',
+      endReason: null,
+      connectedAtMs: null,
+      durationSec: 0,
+      audioLevel: 0,
+      permissionState: EMPTY_PERMISSION_STATE,
+    });
+  },
+
+  resetToIdle: () => {
+    set({
+      phase: 'idle',
+      outgoingStatus: 'connecting',
+      isConnectingGroup: false,
+      busyAction: null,
+      callId: '',
+      endReason: null,
+      connectedAtMs: null,
+      durationSec: 0,
+      audioLevel: 0,
+      permissionState: EMPTY_PERMISSION_STATE,
+      reminderNotice: null,
     });
   },
 
   toggleMic: async () => {
-    const next = !get().micEnabled;
-    await webRtcEngine.setMicEnabled(next);
-    await callService.toggleMic(get().callId, next);
-    set((state) => ({
+    const state = get();
+    const next = !state.micEnabled;
+    set((prev) => ({
       micEnabled: next,
-      participants: state.participants.map((p) =>
-        p.isSelf ? { ...p, micEnabled: next } : p,
-      ),
+      participants: prev.participants.map((p) => (p.isSelf ? { ...p, micEnabled: next } : p)),
     }));
+    if (state.isGroup && isApiCallEnabled) {
+      await liveKitGroupEngine.setMicEnabled(next).catch(() => {});
+    } else {
+      await webRtcEngine.setMicEnabled(next);
+      await callService.toggleMic(state.callId, next).catch(() => {});
+    }
   },
 
   toggleCamera: async () => {
     const state = get();
-    const next = !state.cameraEnabled;
-    const settings = useSettingsStore.getState().settings;
+    if (state.busyAction === 'camera') return state.cameraEnabled;
 
-    const res = await webRtcEngine.setCameraEnabled(next, settings, state.cameraFacing);
-    if (!res.ok && res.reason === 'permission-denied') {
-      set({
-        permissionModalVisible: true,
-        permissionReason: res.message,
-      });
+    const next = !state.cameraEnabled;
+    set({ busyAction: 'camera' });
+    try {
+      if (state.isGroup && isApiCallEnabled) {
+        await callService.toggleCamera(state.callId, next);
+        set((prev) => ({
+          busyAction: null,
+          cameraEnabled: next,
+          kind: next ? 'video' : prev.kind,
+          streamVersion: prev.streamVersion + 1,
+          participants: prev.participants.map((p) =>
+            p.isSelf ? { ...p, cameraEnabled: next } : p,
+          ),
+        }));
+        return true;
+      }
+
+      const settings = useSettingsStore.getState().settings;
+      const res = await webRtcEngine.setCameraEnabled(next, settings, state.cameraFacing);
+      if (!res.ok && res.reason === 'permission-denied') {
+        set({
+          busyAction: null,
+          permissionState: {
+            visible: true,
+            permission: 'camera',
+            canAskAgain: res.canAskAgain ?? true,
+            reason: res.message,
+            context: state.phase === 'outgoing' ? 'outgoing' : 'in-call',
+          },
+        });
+        return false;
+      }
+
+      await callService.toggleCamera(state.callId, next).catch(() => {});
+      set((prev) => ({
+        busyAction: null,
+        cameraEnabled: next,
+        kind: next ? 'video' : prev.kind,
+        streamVersion: prev.streamVersion + 1,
+        participants: prev.participants.map((p) =>
+          p.isSelf ? { ...p, cameraEnabled: next } : p,
+        ),
+      }));
+      return true;
+    } catch (error) {
+      if (isMediaPermissionError(error)) {
+        set({
+          busyAction: null,
+          permissionState: {
+            visible: true,
+            permission: 'camera',
+            canAskAgain: error.canAskAgain,
+            reason: error.message,
+            context: state.phase === 'outgoing' ? 'outgoing' : 'in-call',
+          },
+        });
+        return false;
+      }
+      set({ busyAction: null });
       return false;
     }
-
-    await callService.toggleCamera(state.callId, next);
-    set((prev) => ({
-      cameraEnabled: next,
-      kind: next ? 'video' : prev.kind,
-      streamVersion: prev.streamVersion + 1,
-      participants: prev.participants.map((p) =>
-        p.isSelf ? { ...p, cameraEnabled: next } : p,
-      ),
-    }));
-    return true;
   },
 
   switchCamera: async () => {
     const state = get();
+    if (!state.cameraEnabled || state.busyAction === 'switching-camera') return;
+
     const nextFacing = state.cameraFacing === 'front' ? 'back' : 'front';
-    const settings = useSettingsStore.getState().settings;
-    await webRtcEngine.switchCamera(settings, nextFacing);
-    await callService.switchCamera(state.callId);
-    set({ cameraFacing: nextFacing, streamVersion: get().streamVersion + 1 });
+    set({ busyAction: 'switching-camera', cameraFacing: nextFacing });
+    try {
+      const settings = useSettingsStore.getState().settings;
+      if (state.isGroup && isApiCallEnabled) {
+        await callService.switchCamera(state.callId).catch(() => {});
+      } else {
+        await webRtcEngine.switchCamera(settings, nextFacing);
+      }
+      set((prev) => ({
+        busyAction: null,
+        streamVersion: prev.streamVersion + 1,
+      }));
+    } catch {
+      set({ busyAction: null });
+    }
   },
 
   toggleSpeaker: async () => {
-    const next = !get().speakerOn;
-    await callService.toggleSpeaker(get().callId, next);
+    const state = get();
+    const next = !state.speakerOn;
     set({ speakerOn: next });
+    await callService.toggleSpeaker(state.callId, next).catch(() => {});
   },
 
   toggleHold: async () => {
-    const next = !get().isOnHold;
-    await webRtcEngine.setHold(next);
-    await callService.toggleHold(get().callId, next);
-    set({ isOnHold: next, audioLevel: next ? 0 : get().audioLevel });
+    const state = get();
+    const next = !state.isOnHold;
+    set({ isOnHold: next, audioLevel: next ? 0 : state.audioLevel });
+    if (state.isGroup && isApiCallEnabled) {
+      await liveKitGroupEngine.setHold(next).catch(() => {});
+    } else {
+      await webRtcEngine.setHold(next);
+      await callService.toggleHold(state.callId, next).catch(() => {});
+    }
   },
 
   upgradeToVideo: async () => {
     const state = get();
+    if (state.busyAction === 'camera') return false;
+
+    set({ busyAction: 'camera' });
     const settings = useSettingsStore.getState().settings;
     const res = await webRtcEngine.setCameraEnabled(true, settings, state.cameraFacing);
     if (!res.ok && res.reason === 'permission-denied') {
       set({
-        permissionModalVisible: true,
-        permissionReason: res.message,
+        busyAction: null,
+        permissionState: {
+          visible: true,
+          permission: 'camera',
+          canAskAgain: res.canAskAgain ?? true,
+          reason: res.message,
+          context: 'in-call',
+        },
       });
       return false;
     }
-    await callService.upgradeToVideo(state.callId);
-    await callService.toggleSpeaker(state.callId, true);
-    set({
-      phase: state.isGroup ? 'group' : 'video',
-      previousActivePhase: state.isGroup ? 'group' : 'video',
+
+    await callService.upgradeToVideo(state.callId).catch(() => {});
+    await callService.toggleSpeaker(state.callId, true).catch(() => {});
+    set((prev) => ({
+      busyAction: null,
+      phase: prev.isGroup ? 'group' : 'video',
+      previousActivePhase: prev.isGroup ? 'group' : 'video',
       kind: 'video',
       cameraEnabled: true,
       speakerOn: true,
-      streamVersion: state.streamVersion + 1,
-    });
+      streamVersion: prev.streamVersion + 1,
+    }));
     return true;
   },
 
   downgradeToVoice: async () => {
     const state = get();
-    const settings = useSettingsStore.getState().settings;
-    await webRtcEngine.setCameraEnabled(false, settings, state.cameraFacing);
-    if (state.isScreenSharing) {
-      await webRtcEngine.stopScreenShare();
-      await callService.stopScreenShare(state.callId);
-    }
-    await callService.downgradeToVoice(state.callId);
-    set({
-      phase: 'voice',
-      previousActivePhase: 'voice',
-      kind: 'voice',
-      isGroup: false,
-      cameraEnabled: false,
-      isScreenSharing: false,
-      metrics: { ...state.metrics, transport: 'p2p', qualityLabel: 'Kết nối tốt', packetLossPct: 0 },
-      streamVersion: state.streamVersion + 1,
-    });
-  },
-
-  switchLayout: (mode) => {
-    const state = get();
-    if (mode === 'group') {
-      const hasGroupMembers = state.participants.length >= 3;
-      const participants = hasGroupMembers
-        ? state.participants
-        : buildGroupParticipants(DEFAULT_GROUP_MEMBERS, currentUser);
-      webRtcEngine.setTransportKind('sfu');
-      set({
-        phase: 'group',
-        previousActivePhase: 'group',
-        isGroup: true,
-        title: state.isGroup ? state.title : 'Nhóm Dự án Q4',
-        participants,
-        metrics: { ...state.metrics, transport: 'sfu' },
-      });
+    await callService.downgradeToVoice(state.callId).catch(() => {});
+    if (state.isGroup) {
+      set((prev) => ({
+        kind: 'voice',
+        cameraEnabled: false,
+        streamVersion: prev.streamVersion + 1,
+        participants: prev.participants.map((p) =>
+          p.isSelf ? { ...p, cameraEnabled: false } : p,
+        ),
+      }));
       return;
     }
-    webRtcEngine.setTransportKind('p2p');
-    set({
-      phase: 'video',
-      previousActivePhase: 'video',
-      isGroup: false,
-      title: state.peer.displayName,
-      metrics: { ...state.metrics, transport: 'p2p' },
-    });
-  },
 
-  startScreenShare: async () => {
-    const state = get();
-    const ok = await webRtcEngine.startScreenShare(() => {
-      const current = get();
-      if (current.isScreenSharing) {
-        set({
-          isScreenSharing: false,
-          phase: current.previousActivePhase,
-          streamVersion: current.streamVersion + 1,
-        });
-      }
-    });
-    if (!ok) return false;
-    await callService.startScreenShare(state.callId);
-    const activePhase: ActiveMediaPhase =
-      state.phase === 'group' || state.isGroup ? 'group' : 'video';
-    set({
-      phase: 'screen-share',
-      previousActivePhase: activePhase,
-      isScreenSharing: true,
-      streamVersion: state.streamVersion + 1,
-    });
-    return true;
-  },
-
-  stopScreenShare: async () => {
-    const state = get();
-    await webRtcEngine.stopScreenShare();
-    await callService.stopScreenShare(state.callId);
-    set({
-      phase: state.previousActivePhase === 'voice' ? 'video' : state.previousActivePhase,
-      isScreenSharing: false,
-      streamVersion: state.streamVersion + 1,
-    });
+    await webRtcEngine.stopVideoCapture();
+    set((prev) => ({
+      phase: prev.phase === 'reconnecting' ? 'reconnecting' : 'voice',
+      previousActivePhase: 'voice',
+      kind: 'voice',
+      cameraEnabled: false,
+      metrics: { ...prev.metrics, resolution: 'Opus', transport: 'p2p' },
+      streamVersion: prev.streamVersion + 1,
+    }));
   },
 
   triggerReconnect: () => {
     const state = get();
+    if (state.phase === 'reconnecting' || state.phase === 'idle' || state.phase === 'ended') {
+      return;
+    }
     const prev: ActiveMediaPhase =
       state.phase === 'voice' || state.phase === 'video' || state.phase === 'group'
         ? state.phase
@@ -839,22 +1090,23 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       reconnectAttempt: 1,
       metrics: {
         ...state.metrics,
-        latencyMs: 640,
-        packetLossPct: 18,
-        qualityLabel: 'Mạng yếu',
+        qualityLabel: 'Đang kết nối lại',
       },
     });
   },
 
   completeReconnect: async () => {
     const state = get();
-    await webRtcEngine.restartIce();
+    if (state.phase !== 'reconnecting') return;
+    if (!state.isGroup) {
+      await webRtcEngine.restartIce();
+    }
     set({
       phase: state.previousActivePhase,
       reconnectAttempt: 1,
       metrics: {
         ...state.metrics,
-        latencyMs: 48,
+        latencyMs: state.metrics.latencyMs > 300 ? 0 : state.metrics.latencyMs,
         packetLossPct: 0,
         qualityLabel: 'Kết nối tốt',
       },
@@ -865,23 +1117,24 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     const state = get();
     if (state.phase !== 'reconnecting') return;
     if (state.reconnectAttempt < state.maxReconnectAttempts) {
-      set({
-        reconnectAttempt: state.reconnectAttempt + 1,
-        metrics: {
-          ...state.metrics,
-          latencyMs: Math.max(220, state.metrics.latencyMs - 90),
-          packetLossPct: Math.max(4, state.metrics.packetLossPct - 3),
-        },
-      });
-    } else {
-      void get().completeReconnect();
+      set({ reconnectAttempt: state.reconnectAttempt + 1 });
     }
   },
 
-  endCurrentCall: async () => {
+  endCurrentCall: async (overrideReason = 'hangup') => {
+    const state = get();
+    if (state.busyAction === 'ending') return;
+
+    sessionSeq += 1;
+    set({ busyAction: 'ending' });
     callRingtoneService.stop();
     void callNotificationsService.dismissIncomingCallNotification();
-    const state = get();
+
+    const wasConnected = state.connectedAtMs !== null;
+    const durationSec = wasConnected
+      ? Math.max(0, Math.floor((Date.now() - state.connectedAtMs!) / 1000))
+      : 0;
+
     const summary: CallSummary = {
       callId: state.callId,
       conversationId: state.conversationId,
@@ -889,90 +1142,103 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       peerAvatarColor: state.peer.avatarColor,
       kind: state.kind,
       isGroup: state.isGroup,
-      durationSec: state.durationSec,
+      wasConnected,
+      endReason: overrideReason,
+      durationSec,
       resolution: state.metrics.resolution,
       transport: state.metrics.transport,
       avgLatencyMs: state.metrics.latencyMs,
     };
 
+    await callService
+      .endCall(state.callId, {
+        conversationId: state.conversationId,
+        kind: state.kind,
+        isGroup: state.isGroup,
+        durationSec,
+        quality: {
+          resolution: state.metrics.resolution,
+          transport: state.metrics.transport,
+          avgLatencyMs: state.metrics.latencyMs,
+        },
+      })
+      .catch(() => {});
+
     await webRtcEngine.dispose();
-    await callService.endCall(state.callId, {
-      conversationId: state.conversationId,
-      kind: state.kind,
-      isGroup: state.isGroup,
-      durationSec: state.durationSec,
-      quality: {
-        resolution: state.metrics.resolution,
-        transport: state.metrics.transport,
-        avgLatencyMs: state.metrics.latencyMs,
-      },
-    });
-    const history = await callService.getCallHistory();
+    if (state.isGroup) {
+      await liveKitGroupEngine.disconnect();
+    }
+    await callAudioSession.stopCallAudioSession();
+    const history = await callService.getCallHistory().catch(() => state.callHistory);
 
     set({
       phase: 'ended',
-      isScreenSharing: false,
+      outgoingStatus: 'connecting',
+      isConnectingGroup: false,
+      busyAction: null,
+      endReason: overrideReason,
       isOnHold: false,
+      connectedAtMs: null,
+      durationSec,
+      audioLevel: 0,
       lastSummary: summary,
       callHistory: history,
-      feedbackStars: 4,
-      feedbackTags: ['Âm thanh rõ', 'Hình mượt'],
-      feedbackSubmitted: false,
+      permissionState: EMPTY_PERMISSION_STATE,
     });
   },
 
-  setFeedbackStars: (stars) => {
-    set({ feedbackStars: stars });
-  },
-
-  toggleFeedbackTag: (tag) => {
-    set((state) => {
-      const exists = state.feedbackTags.includes(tag);
-      return {
-        feedbackTags: exists
-          ? state.feedbackTags.filter((t) => t !== tag)
-          : [...state.feedbackTags, tag],
-      };
-    });
-  },
-
-  submitFeedback: async () => {
+  syncDurationFromClock: () => {
     const state = get();
-    await callService.submitFeedback(state.lastSummary?.callId ?? state.callId, {
-      stars: state.feedbackStars,
-      tags: state.feedbackTags,
-    });
-    set({ feedbackSubmitted: true });
-  },
-
-  tickTimer: () => {
-    const state = get();
+    if (state.connectedAtMs === null) return;
     if (
-      state.phase === 'voice' ||
-      state.phase === 'video' ||
-      state.phase === 'group' ||
-      state.phase === 'screen-share' ||
-      state.phase === 'reconnecting'
+      state.phase !== 'voice' &&
+      state.phase !== 'video' &&
+      state.phase !== 'group' &&
+      state.phase !== 'reconnecting'
     ) {
-      set({ durationSec: state.durationSec + 1 });
+      return;
+    }
+    const nextSec = Math.max(0, Math.floor((Date.now() - state.connectedAtMs) / 1000));
+    if (nextSec !== state.durationSec) {
+      set({ durationSec: nextSec });
     }
   },
 
   applyEngineStats: (stats) => {
     const state = get();
+    const nextAudio = state.isOnHold ? 0 : stats.audioLevel;
+    const nextQuality = stats.packetLossPct > 8 ? 'Mạng yếu' : 'Kết nối tốt';
+
     if (state.phase === 'reconnecting') {
-      set({ audioLevel: state.isOnHold ? 0 : stats.audioLevel });
+      if (Math.abs(state.audioLevel - nextAudio) > 0.04) {
+        set({ audioLevel: nextAudio });
+      }
       return;
     }
+
+    const metricsChanged =
+      state.metrics.resolution !== stats.resolution ||
+      state.metrics.transport !== stats.transport ||
+      Math.abs(state.metrics.latencyMs - stats.latencyMs) >= 4 ||
+      state.metrics.packetLossPct !== stats.packetLossPct ||
+      state.metrics.qualityLabel !== nextQuality;
+
+    const audioChanged =
+      state.phase === 'voice' && Math.abs(state.audioLevel - nextAudio) > 0.03;
+
+    if (!metricsChanged && !audioChanged) return;
+
     set({
-      audioLevel: state.isOnHold ? 0 : stats.audioLevel,
-      metrics: {
-        resolution: stats.resolution,
-        transport: stats.transport,
-        latencyMs: stats.latencyMs,
-        packetLossPct: stats.packetLossPct,
-        qualityLabel: stats.packetLossPct > 8 ? 'Mạng yếu' : 'Kết nối tốt',
-      },
+      audioLevel: nextAudio,
+      metrics: metricsChanged
+        ? {
+            resolution: stats.resolution,
+            transport: stats.transport,
+            latencyMs: stats.latencyMs,
+            packetLossPct: stats.packetLossPct,
+            qualityLabel: nextQuality,
+          }
+        : state.metrics,
     });
   },
 
@@ -980,37 +1246,8 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     set((state) => ({ streamVersion: state.streamVersion + 1 }));
   },
 
-  rotateActiveSpeaker: (userId) => {
-    set((state) => {
-      if (state.participants.length === 0) return state;
-      if (userId) {
-        return {
-          participants: state.participants.map((p) => ({
-            ...p,
-            isSpeaking: p.user.id === userId,
-          })),
-        };
-      }
-      const currentIdx = state.participants.findIndex((p) => p.isSpeaking);
-      const nextIdx = (currentIdx + 1) % state.participants.length;
-      return {
-        participants: state.participants.map((p, index) => ({
-          ...p,
-          isSpeaking: index === nextIdx,
-        })),
-      };
-    });
-  },
-
   closePermissionModal: () => {
-    set({ permissionModalVisible: false });
-  },
-
-  triggerPermissionDeniedDemo: () => {
-    set({
-      permissionModalVisible: true,
-      permissionReason: 'Ứng dụng chưa được cấp quyền truy cập camera để bật video.',
-    });
+    set({ permissionState: EMPTY_PERMISSION_STATE });
   },
 
   setReminderNotice: (notice) => {
@@ -1023,9 +1260,13 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
   },
 
   receiveIncomingCall: ({ callId, caller, kind, selfUser = currentUser }) => {
+    sessionSeq += 1;
     set({
       phase: 'incoming',
       previousActivePhase: kind,
+      outgoingStatus: 'connecting',
+      isConnectingGroup: false,
+      busyAction: null,
       callId,
       conversationId: caller.id,
       title: caller.displayName,
@@ -1041,10 +1282,11 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       remoteCameraEnabled: kind === 'video',
       speakerOn: true,
       isOnHold: false,
-      isScreenSharing: false,
+      connectedAtMs: null,
       durationSec: 0,
+      audioLevel: 0,
       reminderNotice: null,
-      feedbackSubmitted: false,
+      permissionState: EMPTY_PERMISSION_STATE,
     });
   },
 
@@ -1056,10 +1298,14 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     kind,
     selfUser = currentUser,
   }) => {
+    sessionSeq += 1;
     const displayTitle = groupName || startedBy.displayName;
     set({
       phase: 'incoming',
       previousActivePhase: 'group',
+      outgoingStatus: 'connecting',
+      isConnectingGroup: false,
+      busyAction: null,
       callId,
       conversationId: groupId,
       title: displayTitle,
@@ -1075,10 +1321,11 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       remoteCameraEnabled: kind === 'video',
       speakerOn: true,
       isOnHold: false,
-      isScreenSharing: false,
+      connectedAtMs: null,
       durationSec: 0,
+      audioLevel: 0,
       reminderNotice: null,
-      feedbackSubmitted: false,
+      permissionState: EMPTY_PERMISSION_STATE,
     });
   },
 
@@ -1095,7 +1342,7 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
   promoteToVideoViewFromRemote: () => {
     const state = get();
     if (state.isGroup || state.phase !== 'voice') return;
-    void callService.toggleSpeaker(state.callId, true);
+    void callService.toggleSpeaker(state.callId, true).catch(() => {});
     set({
       phase: 'video',
       previousActivePhase: 'video',
@@ -1119,9 +1366,16 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     set({
       phase: nextPhase,
       previousActivePhase: nextPhase,
+      outgoingStatus: 'ringing',
+      busyAction: null,
       engineMode: 'signaling',
-      durationSec: 1,
+      connectedAtMs: Date.now(),
+      durationSec: 0,
       streamVersion: state.streamVersion + 1,
+      metrics: {
+        ...state.metrics,
+        qualityLabel: 'Kết nối tốt',
+      },
     });
     return nextPhase;
   },
@@ -1138,12 +1392,18 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     if (state.phase === 'idle' || state.phase === 'ended') {
       return false;
     }
-    if (state.callId && state.callId !== callId) {
+    if (callId && state.callId && state.callId !== callId) {
       return false;
     }
 
+    sessionSeq += 1;
     callRingtoneService.stop();
     void callNotificationsService.dismissIncomingCallNotification();
+
+    const wasConnected = state.connectedAtMs !== null;
+    const durationSec = wasConnected
+      ? Math.max(0, Math.floor((Date.now() - state.connectedAtMs!) / 1000))
+      : 0;
 
     const summary: CallSummary = {
       callId: state.callId,
@@ -1152,7 +1412,9 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       peerAvatarColor: state.peer.avatarColor,
       kind: state.kind,
       isGroup: state.isGroup,
-      durationSec: state.durationSec,
+      wasConnected,
+      endReason: reason,
+      durationSec,
       resolution: state.metrics.resolution,
       transport: state.metrics.transport,
       avgLatencyMs: state.metrics.latencyMs,
@@ -1167,12 +1429,17 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
 
     set({
       phase: 'ended',
+      outgoingStatus: 'connecting',
+      isConnectingGroup: false,
+      busyAction: null,
       endReason: reason,
-      isScreenSharing: false,
       isOnHold: false,
+      connectedAtMs: null,
+      durationSec,
+      audioLevel: 0,
       lastSummary: summary,
       callHistory: history,
-      feedbackSubmitted: false,
+      permissionState: EMPTY_PERMISSION_STATE,
     });
     return true;
   },

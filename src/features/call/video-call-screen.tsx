@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import MicOff from 'lucide-react-native/icons/mic-off';
+import { memo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { isRealCallBackendActive } from '@/services/call';
 import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius } from '@/theme';
 
@@ -12,9 +13,41 @@ import {
   CallVideoSurface,
   DraggableSelfView,
   PermissionDeniedModal,
+  SignalQualityPill,
 } from './components';
 import { formatCallDuration, useCallSessionLifecycle } from './hooks/use-call-timer';
+import { minimizeToChat } from './navigation';
 import { useCallStore } from './store/call-store';
+
+const VideoCallHeader = memo(function VideoCallHeader({
+  topOffset,
+  onMinimize,
+}: {
+  topOffset: number;
+  onMinimize: () => void;
+}) {
+  const title = useCallStore((s) => s.title);
+  const durationSec = useCallStore((s) => s.durationSec);
+  const metrics = useCallStore((s) => s.metrics);
+
+  return (
+    <View style={[styles.headerOverlay, { top: topOffset }]}>
+      <CallTopBar
+        buttonSurface="glass"
+        infoSurface="glass"
+        title={title}
+        subtitle={`${formatCallDuration(durationSec)} · ${metrics.resolution} · ${metrics.transport.toUpperCase()}`}
+        onMinimize={onMinimize}
+        rightSlot={
+          <SignalQualityPill
+            label={metrics.qualityLabel}
+            tone={metrics.packetLossPct > 8 ? 'weak' : 'good'}
+          />
+        }
+      />
+    </View>
+  );
+});
 
 export function VideoCallScreen() {
   useCallSessionLifecycle('video');
@@ -23,23 +56,20 @@ export function VideoCallScreen() {
   const title = useCallStore((s) => s.title);
   const peer = useCallStore((s) => s.peer);
   const conversationId = useCallStore((s) => s.conversationId);
-  const durationSec = useCallStore((s) => s.durationSec);
-  const metrics = useCallStore((s) => s.metrics);
   const micEnabled = useCallStore((s) => s.micEnabled);
   const cameraEnabled = useCallStore((s) => s.cameraEnabled);
+  const speakerOn = useCallStore((s) => s.speakerOn);
+  const remoteMicEnabled = useCallStore((s) => s.remoteMicEnabled);
   const remoteCameraEnabled = useCallStore((s) => s.remoteCameraEnabled);
   const cameraFacing = useCallStore((s) => s.cameraFacing);
-  const isScreenSharing = useCallStore((s) => s.isScreenSharing);
   const streamVersion = useCallStore((s) => s.streamVersion);
-  const permissionModalVisible = useCallStore((s) => s.permissionModalVisible);
-  const permissionReason = useCallStore((s) => s.permissionReason);
+  const busyAction = useCallStore((s) => s.busyAction);
+  const permissionState = useCallStore((s) => s.permissionState);
 
   const toggleMic = useCallStore((s) => s.toggleMic);
   const toggleCamera = useCallStore((s) => s.toggleCamera);
   const switchCamera = useCallStore((s) => s.switchCamera);
-  const startScreenShare = useCallStore((s) => s.startScreenShare);
-  const switchLayout = useCallStore((s) => s.switchLayout);
-  const triggerReconnect = useCallStore((s) => s.triggerReconnect);
+  const toggleSpeaker = useCallStore((s) => s.toggleSpeaker);
   const downgradeToVoice = useCallStore((s) => s.downgradeToVoice);
   const endCurrentCall = useCallStore((s) => s.endCurrentCall);
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
@@ -47,14 +77,6 @@ export function VideoCallScreen() {
   const topOffset = Math.max(44, insets.top + 8);
   const remoteStream = webRtcEngine.getRemoteStream();
   const localStream = webRtcEngine.getLocalStream();
-  const isRealBackend = isRealCallBackendActive();
-
-  async function handleToggleScreenShare() {
-    const ok = await startScreenShare();
-    if (ok) {
-      router.replace('/call/screen-share');
-    }
-  }
 
   async function handleEndCall() {
     await endCurrentCall();
@@ -67,7 +89,7 @@ export function VideoCallScreen() {
         stream={remoteStream}
         streamVersion={streamVersion}
         videoEnabled={Boolean(remoteStream) && remoteCameraEnabled}
-        name={title}
+        name={title || peer.displayName}
         avatarColor={peer.avatarColor || colors.sky}
         avatarSize={130}
         backgroundColor="#1E3245"
@@ -85,40 +107,17 @@ export function VideoCallScreen() {
         topOffset={topOffset + 68}
       />
 
-      <View style={[styles.headerOverlay, { top: topOffset }]}>
-        <CallTopBar
-          buttonSurface="glass"
-          infoSurface="glass"
-          title={title}
-          subtitle={`${formatCallDuration(durationSec)} · HD · ${metrics.transport.toUpperCase()}`}
-          onMinimize={() =>
-            router.push({ pathname: '/chat/[id]', params: { id: conversationId || 'lan-anh' } })
-          }
-          onPressInfo={
-            isRealBackend
-              ? undefined
-              : () => {
-                  triggerReconnect();
-                  router.replace('/call/reconnecting');
-                }
-          }
-          rightSlot={
-            isRealBackend ? undefined : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Chuyển sang xem nhóm"
-                onPress={() => {
-                  switchLayout('group');
-                  router.replace('/call/group');
-                }}
-                style={({ pressed }) => [styles.layoutBtn, pressed && styles.pressed]}
-              >
-                <Text style={styles.layoutLabel}>Xem nhóm</Text>
-              </Pressable>
-            )
-          }
-        />
-      </View>
+      <VideoCallHeader
+        topOffset={topOffset}
+        onMinimize={() => minimizeToChat(conversationId)}
+      />
+
+      {!remoteMicEnabled ? (
+        <View style={[styles.remoteMutedBanner, { top: topOffset + 68 }]}>
+          <MicOff size={14} color={colors.coralSoft} />
+          <Text style={styles.remoteMutedText}>{title || peer.displayName} đang tắt mic</Text>
+        </View>
+      ) : null}
 
       <View
         style={[
@@ -129,18 +128,22 @@ export function VideoCallScreen() {
         <CallControlBar
           micEnabled={micEnabled}
           cameraEnabled={cameraEnabled}
-          isScreenSharing={isScreenSharing}
+          speakerOn={speakerOn}
+          busy={busyAction === 'camera' || busyAction === 'switching-camera'}
           onToggleMic={() => void toggleMic()}
           onToggleCamera={() => void toggleCamera()}
           onSwitchCamera={() => void switchCamera()}
-          onToggleScreenShare={() => void handleToggleScreenShare()}
+          onToggleSpeaker={() => void toggleSpeaker()}
           onEndCall={() => void handleEndCall()}
         />
       </View>
 
       <PermissionDeniedModal
-        visible={permissionModalVisible}
-        reason={permissionReason}
+        visible={permissionState.visible}
+        permission={permissionState.permission}
+        canAskAgain={permissionState.canAskAgain}
+        reason={permissionState.reason}
+        allowContinueVoice={permissionState.permission === 'camera'}
         onRetry={() => {
           closePermissionModal();
           void toggleCamera();
@@ -165,26 +168,27 @@ const styles = StyleSheet.create({
     right: 16,
     zIndex: 20,
   },
-  layoutBtn: {
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: radius.pill,
-    backgroundColor: 'rgba(7, 8, 11, 0.55)',
+  remoteMutedBanner: {
+    position: 'absolute',
+    left: 16,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(7, 8, 11, 0.65)',
+    zIndex: 15,
   },
-  layoutLabel: {
+  remoteMutedText: {
     fontSize: 12,
-    fontFamily: fontFamily.bold,
-    color: colors.text,
+    fontFamily: fontFamily.semibold,
+    color: colors.coralSoft,
   },
   controlsOverlay: {
     position: 'absolute',
     left: 14,
     right: 14,
     zIndex: 20,
-  },
-  pressed: {
-    opacity: 0.72,
   },
 });

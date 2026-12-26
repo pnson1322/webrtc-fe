@@ -1,8 +1,15 @@
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
+import Phone from 'lucide-react-native/icons/phone';
+import PhoneOff from 'lucide-react-native/icons/phone-off';
+import Video from 'lucide-react-native/icons/video';
 import { useEffect, useRef } from 'react';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { env } from '@/config/env';
 import { useAuth } from '@/features/auth/auth-provider';
+import { useChatStore } from '@/features/chat/use-chat-store';
+import { callAudioSession } from '@/services/call-audio-session';
 import { callNotificationsService } from '@/services/call-notifications';
 import { callRingtoneService } from '@/services/call-ringtone';
 import { callTokenProvider } from '@/services/call-token-provider';
@@ -13,9 +20,11 @@ import {
 } from '@/services/calls-api';
 import { CallSocketError, callsSocketClient } from '@/services/calls-socket';
 import { liveKitGroupEngine } from '@/services/livekit-group-engine';
-import { colors } from '@/theme';
+import { webRtcEngine } from '@/services/webrtc-engine';
+import { colors, fontFamily, radius, spacing } from '@/theme';
 import type { User } from '@/types';
 
+import { formatCallDuration } from './hooks/use-call-timer';
 import { useCallStore } from './store/call-store';
 
 const AVATAR_PALETTE = [
@@ -45,23 +54,253 @@ function mapSummaryToUser(summary: BackendUserSummaryDto): User {
 }
 
 function isActiveDirectPhase(phase: string): boolean {
+  return phase === 'voice' || phase === 'video' || phase === 'reconnecting';
+}
+
+function isLiveCallPhase(phase: string): boolean {
   return (
+    phase === 'outgoing' ||
+    phase === 'incoming' ||
     phase === 'voice' ||
     phase === 'video' ||
-    phase === 'screen-share' ||
+    phase === 'group' ||
     phase === 'reconnecting'
   );
 }
 
+function updateChatActiveCall(
+  groupId: string,
+  activeCall: {
+    callId: string;
+    kind: 'voice' | 'video';
+    participantCount: number;
+    startedAt: string;
+  } | undefined,
+): void {
+  useChatStore.setState((state) => ({
+    conversations: state.conversations.map((conversation) =>
+      conversation.id === groupId ? { ...conversation, activeCall } : conversation,
+    ),
+  }));
+}
+
+function ActiveCallReturnBar() {
+  const pathname = usePathname();
+  const insets = useSafeAreaInsets();
+  const phase = useCallStore((s) => s.phase);
+  const title = useCallStore((s) => s.title);
+  const kind = useCallStore((s) => s.kind);
+  const durationSec = useCallStore((s) => s.durationSec);
+  const outgoingStatus = useCallStore((s) => s.outgoingStatus);
+  const connectedAtMs = useCallStore((s) => s.connectedAtMs);
+  const endCurrentCall = useCallStore((s) => s.endCurrentCall);
+  const cancelOutgoingCall = useCallStore((s) => s.cancelOutgoingCall);
+  const declineIncomingCall = useCallStore((s) => s.declineIncomingCall);
+
+  if (!isLiveCallPhase(phase) || pathname.startsWith('/call')) {
+    return null;
+  }
+
+  const subtitle =
+    phase === 'outgoing'
+      ? outgoingStatus === 'connecting'
+        ? 'Đang kết nối… · Chạm để mở'
+        : 'Đang đổ chuông… · Chạm để mở'
+      : phase === 'incoming'
+        ? 'Cuộc gọi đến · Chạm để trả lời'
+        : phase === 'reconnecting'
+          ? `${formatCallDuration(durationSec)} · Đang kết nối lại…`
+          : connectedAtMs !== null
+            ? `${formatCallDuration(durationSec)} · Chạm để quay lại`
+            : 'Đang kết nối… · Chạm để quay lại';
+
+  const Icon = kind === 'video' ? Video : Phone;
+
+  function handleReturn() {
+    switch (phase) {
+      case 'outgoing':
+        router.push('/call/outgoing');
+        break;
+      case 'incoming':
+        router.push('/call/incoming');
+        break;
+      case 'voice':
+        router.push('/call/voice');
+        break;
+      case 'video':
+        router.push('/call/video');
+        break;
+      case 'group':
+        router.push('/call/group');
+        break;
+      case 'reconnecting':
+        router.push('/call/reconnecting');
+        break;
+      default:
+        break;
+    }
+  }
+
+  function handleQuickEnd() {
+    if (phase === 'outgoing') {
+      void cancelOutgoingCall();
+    } else if (phase === 'incoming') {
+      void declineIncomingCall();
+    } else {
+      void endCurrentCall().then(() => {
+        router.push('/call/ended');
+      });
+    }
+  }
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.returnBarWrap, { top: Math.max(8, insets.top + 6) }]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Quay lại cuộc gọi với ${title || 'người dùng'}`}
+        onPress={handleReturn}
+        style={({ pressed }) => [styles.returnBar, pressed && styles.pressed]}
+      >
+        <View style={styles.returnIcon}>
+          <Icon size={16} color={colors.lime} />
+        </View>
+        <View style={styles.returnCopy}>
+          <Text numberOfLines={1} style={styles.returnTitle}>
+            {title || 'Cuộc gọi đang diễn ra'}
+          </Text>
+          <Text numberOfLines={1} style={styles.returnSub}>
+            {subtitle}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Kết thúc cuộc gọi nhanh"
+          hitSlop={8}
+          onPress={(event) => {
+            event.stopPropagation();
+            handleQuickEnd();
+          }}
+          style={({ pressed }) => [styles.quickEndBtn, pressed && styles.pressed]}
+        >
+          <PhoneOff size={16} color={colors.onLime} />
+        </Pressable>
+      </Pressable>
+    </View>
+  );
+}
+
 /**
- * Global listener mounted while the user is authenticated.
- * Connects to the /calls Socket.IO namespace when a real JWT session exists
- * and routes incoming calls, call end events, media state updates, and reconnects.
+ * Global coordinator mounted while the user is authenticated.
+ * Owns the /calls Socket.IO connection, WebRTC/LiveKit lifecycle events,
+ * centralized call timer/stats, AppState foreground recovery, and the
+ * floating return-to-call bar when minimized.
  */
 export function CallSessionBridge() {
   const { status, user } = useAuth();
   const hasConnectedOnceRef = useRef(false);
+  const phase = useCallStore((s) => s.phase);
+  const isGroup = useCallStore((s) => s.isGroup);
+  const connectedAtMs = useCallStore((s) => s.connectedAtMs);
 
+  // Centralized single timer for active calls.
+  useEffect(() => {
+    const isClockActive =
+      connectedAtMs !== null &&
+      (phase === 'voice' || phase === 'video' || phase === 'group' || phase === 'reconnecting');
+    if (!isClockActive) return;
+
+    useCallStore.getState().syncDurationFromClock();
+    const timer = setInterval(() => {
+      useCallStore.getState().syncDurationFromClock();
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [phase, connectedAtMs]);
+
+  // Centralized WebRTC stats and stream change subscription.
+  useEffect(() => {
+    if (
+      phase !== 'voice' &&
+      phase !== 'video' &&
+      phase !== 'group' &&
+      phase !== 'reconnecting'
+    ) {
+      return;
+    }
+
+    const unsubStats = webRtcEngine.onStats((snapshot) => {
+      useCallStore.getState().applyEngineStats(snapshot);
+    });
+    const unsubStream = webRtcEngine.onStreamChange(() => {
+      useCallStore.getState().bumpStreamVersion();
+    });
+    return () => {
+      unsubStats();
+      unsubStream();
+    };
+  }, [phase]);
+
+  // Backend gives a 20s resume window for dropped 1:1 calls.
+  // Advance the progress indicator every 4s and terminate gracefully at 24s if still disconnected.
+  useEffect(() => {
+    if (phase !== 'reconnecting' || isGroup) return;
+
+    const attemptTimer = setInterval(() => {
+      useCallStore.getState().advanceReconnectAttempt();
+    }, 4000);
+
+    const expireTimer = setTimeout(() => {
+      const store = useCallStore.getState();
+      if (store.phase === 'reconnecting' && !store.isGroup) {
+        void store.handleRemoteCallEnded(store.callId, 'connection_lost').then((handled) => {
+          if (handled) router.replace('/call/ended');
+        });
+      }
+    }, 24_000);
+
+    return () => {
+      clearInterval(attemptTimer);
+      clearTimeout(expireTimer);
+    };
+  }, [phase, isGroup]);
+
+  // Foreground recovery when returning from background or lock screen.
+  useEffect(() => {
+    if (status !== 'ready') return;
+
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+
+      const store = useCallStore.getState();
+      store.syncDurationFromClock();
+
+      if (isLiveCallPhase(store.phase)) {
+        void callAudioSession.reassertCurrentRoute();
+      }
+
+      if (
+        (env.signalingUrl || env.apiUrl) &&
+        !callsSocketClient.isConnected() &&
+        !callsSocketClient.wasSessionReplaced()
+      ) {
+        void callTokenProvider.hasRealAccessToken().then((hasRealToken) => {
+          if (hasRealToken) {
+            void callsSocketClient.connect().catch(() => {});
+          }
+        });
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [status]);
+
+  // Global /calls socket, WebRTC ICE, LiveKit, and notification bindings.
   useEffect(() => {
     if (status !== 'ready') {
       hasConnectedOnceRef.current = false;
@@ -77,22 +316,36 @@ export function CallSessionBridge() {
         return;
       }
 
+      const kind = fromBackendCallType(event.type);
       store.receiveIncomingCall({
         callId: event.callId,
         caller: mapSummaryToUser(event.caller),
-        kind: fromBackendCallType(event.type),
+        kind,
         selfUser: user ?? undefined,
       });
       void callNotificationsService.presentIncomingCallNotificationIfBackgrounded({
         callId: event.callId,
         callerName: event.caller.displayName,
-        kind: fromBackendCallType(event.type),
+        kind,
         isGroup: false,
       });
       router.push('/call/incoming');
     });
 
     const unsubGroupStarted = callsSocketClient.onGroupCallStarted((event) => {
+      const kind = fromBackendCallType(event.type);
+      const matchedConversation = useChatStore
+        .getState()
+        .conversations.find((c) => c.id === event.groupId);
+
+      // Update inbox active call banner immediately.
+      updateChatActiveCall(event.groupId, {
+        callId: event.callId,
+        kind,
+        participantCount: 1,
+        startedAt: new Date().toISOString(),
+      });
+
       const store = useCallStore.getState();
       if (store.phase !== 'idle' && store.phase !== 'ended') {
         return;
@@ -101,14 +354,15 @@ export function CallSessionBridge() {
       store.receiveIncomingGroupCall({
         callId: event.callId,
         groupId: event.groupId,
+        groupName: matchedConversation?.title,
         startedBy: mapSummaryToUser(event.startedBy),
-        kind: fromBackendCallType(event.type),
+        kind,
         selfUser: user ?? undefined,
       });
       void callNotificationsService.presentIncomingCallNotificationIfBackgrounded({
         callId: event.callId,
-        callerName: event.startedBy.displayName,
-        kind: fromBackendCallType(event.type),
+        callerName: matchedConversation?.title || event.startedBy.displayName,
+        kind,
         isGroup: true,
       });
       router.push('/call/incoming');
@@ -122,6 +376,31 @@ export function CallSessionBridge() {
       if (nextPhase === 'video') router.replace('/call/video');
       else if (nextPhase === 'voice') router.replace('/call/voice');
       else if (nextPhase === 'group') router.replace('/call/group');
+    });
+
+    const unsubIceState = webRtcEngine.onIceStateChange((iceState) => {
+      const store = useCallStore.getState();
+      if (store.isGroup || !isActiveDirectPhase(store.phase)) return;
+
+      if (iceState === 'disconnected' || iceState === 'failed') {
+        if (store.phase !== 'reconnecting') {
+          store.triggerReconnect();
+          router.replace('/call/reconnecting');
+        }
+        if (iceState === 'failed' && store.isCaller && callsSocketClient.isConnected()) {
+          void webRtcEngine.restartIce();
+        }
+      } else if (
+        (iceState === 'connected' || iceState === 'completed') &&
+        store.phase === 'reconnecting' &&
+        callsSocketClient.isConnected()
+      ) {
+        void store.completeReconnect().then(() => {
+          const next = useCallStore.getState().phase;
+          if (next === 'voice') router.replace('/call/voice');
+          else if (next === 'video') router.replace('/call/video');
+        });
+      }
     });
 
     const unsubLiveKitParticipants = liveKitGroupEngine.onParticipantsChange((snapshots) => {
@@ -156,6 +435,7 @@ export function CallSessionBridge() {
     });
 
     const unsubGroupEnded = callsSocketClient.onGroupCallEnded((event) => {
+      updateChatActiveCall(event.groupId, undefined);
       void useCallStore
         .getState()
         .handleRemoteCallEnded(event.callId, event.reason)
@@ -197,7 +477,20 @@ export function CallSessionBridge() {
 
     const unsubDisconnect = callsSocketClient.onDisconnect(() => {
       const store = useCallStore.getState();
-      if (!store.isGroup && isActiveDirectPhase(store.phase) && store.phase !== 'reconnecting') {
+      if (store.isGroup) return;
+
+      // Per backend rules, a dropped socket while ringing ends a 1:1 call immediately.
+      if (
+        (store.phase === 'outgoing' || store.phase === 'incoming') &&
+        store.callId
+      ) {
+        void store.handleRemoteCallEnded(store.callId, 'connection_lost').then((handled) => {
+          if (handled) router.replace('/call/ended');
+        });
+        return;
+      }
+
+      if (isActiveDirectPhase(store.phase) && store.phase !== 'reconnecting') {
         store.triggerReconnect();
         router.replace('/call/reconnecting');
       }
@@ -239,6 +532,7 @@ export function CallSessionBridge() {
           .getRunningGroupCall(store.conversationId)
           .then((running) => {
             if (!running) {
+              updateChatActiveCall(store.conversationId, undefined);
               void useCallStore
                 .getState()
                 .handleRemoteCallEnded(store.callId, 'ended')
@@ -254,10 +548,10 @@ export function CallSessionBridge() {
     });
 
     void (async () => {
-      if (!env.signalingUrl) return;
+      if (!env.signalingUrl && !env.apiUrl) return;
       const hasRealToken = await callTokenProvider.hasRealAccessToken();
       if (!cancelled && hasRealToken) {
-        await callsSocketClient.connect();
+        await callsSocketClient.connect().catch(() => {});
       }
     })();
 
@@ -266,6 +560,7 @@ export function CallSessionBridge() {
       unsubIncoming();
       unsubGroupStarted();
       unsubAccepted();
+      unsubIceState();
       unsubLiveKitParticipants();
       unsubLiveKitConnection();
       unsubCallEnded();
@@ -279,5 +574,64 @@ export function CallSessionBridge() {
     };
   }, [status, user]);
 
-  return null;
+  return <ActiveCallReturnBar />;
 }
+
+const styles = StyleSheet.create({
+  returnBarWrap: {
+    position: 'absolute',
+    left: spacing.lg,
+    right: spacing.lg,
+    zIndex: 1000,
+    alignItems: 'center',
+  },
+  returnBar: {
+    width: '100%',
+    maxWidth: 480,
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    paddingLeft: spacing.sm + 2,
+    paddingRight: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.lime,
+  },
+  returnIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.pill,
+    backgroundColor: colors.onLime,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  returnCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  returnTitle: {
+    fontSize: 14,
+    lineHeight: 18,
+    fontFamily: fontFamily.bold,
+    color: colors.onLime,
+  },
+  returnSub: {
+    fontSize: 12,
+    lineHeight: 15,
+    fontFamily: fontFamily.semibold,
+    color: 'rgba(18, 20, 10, 0.78)',
+  },
+  quickEndBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.pill,
+    backgroundColor: colors.coral,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: {
+    opacity: 0.78,
+  },
+});

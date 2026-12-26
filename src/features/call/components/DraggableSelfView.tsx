@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { StyleSheet, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -24,7 +25,7 @@ const PIP_WIDTH = 108;
 const PIP_HEIGHT = 156;
 const EDGE_MARGIN = 16;
 
-export function DraggableSelfView({
+export const DraggableSelfView = memo(function DraggableSelfView({
   stream,
   streamVersion,
   cameraEnabled,
@@ -86,12 +87,13 @@ export function DraggableSelfView({
           caption="Bạn"
           backgroundColor="#2A2142"
           mirror={cameraFacing === 'front'}
+          zOrder={1}
           muted
         />
       </Animated.View>
     </GestureDetector>
   );
-}
+});
 
 const styles = StyleSheet.create({
   pip: {
