@@ -4,7 +4,7 @@ Module 5 có 4 màn: Trang cá nhân, Cài đặt, Chỉnh sửa hồ sơ và Ng
 
 [Swagger](https://webrtc.nguyenhuy.id.vn/docs#/) · [OpenAPI JSON](https://webrtc.nguyenhuy.id.vn/docs-json) · [Figma Module 5](https://www.figma.com/design/0r0NgKHjmxTy9uHfdEWM0E/WebRTC-Mobile-App-%E2%80%93-Prototype?node-id=11-163)
 
-Đối chiếu với Swagger live ngày 17/12/2026.
+Đối chiếu với Swagger live ngày 17/12/2026. Phần ảnh đại diện đối chiếu lại ngày 27/12/2026.
 
 ## Trước khi phát hành
 
@@ -20,9 +20,10 @@ Module 5 có 4 màn: Trang cá nhân, Cài đặt, Chỉnh sửa hồ sơ và Ng
 | --- | --- | --- |
 | Trang cá nhân | Họ tên, username, email, số điện thoại | `GET /api/users/me`, gọi khi đăng nhập và khi khôi phục phiên |
 | Chỉnh sửa hồ sơ | Lưu họ tên, username | `PATCH /api/users/me` |
+| Trang cá nhân, Chỉnh sửa hồ sơ, Thiết lập hồ sơ | Ảnh đại diện: hiện, đổi, xóa | Đọc `avatarUrl` trong `GET /api/users/me`. Đổi bằng `PUT /api/users/me/avatar` (multipart, trường `file`, JPEG 400 × 400). Xóa bằng `DELETE /api/users/me/avatar` |
 | Cài đặt | Số người đã chặn | `GET /api/blocks?page=1&limit=1`, đọc `meta.pagination.total` |
 | Cài đặt | Đăng xuất | `POST /api/auth/sign-out` |
-| Người đã chặn | Danh sách | `GET /api/blocks` |
+| Người đã chặn | Danh sách, kèm ảnh đại diện | `GET /api/blocks` |
 | Người đã chặn | Bỏ chặn | `DELETE /api/blocks/{userId}` |
 | Module 4 sẽ dùng | Chặn | `PUT /api/blocks/{userId}`, đã viết sẵn trong `contactService.block` |
 
@@ -36,7 +37,6 @@ Tên endpoint và tên trường trong cột "Cần thêm" là gợi ý, chưa t
 | --- | --- | --- | --- | --- |
 | 1 | Trang cá nhân | "Xác thực 2 lớp: Đang bật" | Xem trạng thái, bật/tắt, và bước nhập mã khi đăng nhập | Chữ tĩnh |
 | 1 | Cài đặt | Cho phép tìm tôi, Hiện trạng thái online, Thông báo đã xem | `GET` và `PATCH /api/users/me/settings`. Server phải áp dụng các lựa chọn này | Lưu trên máy |
-| 2 | Trang cá nhân, Chỉnh sửa hồ sơ | Ảnh đại diện | API upload ảnh. Trường `avatarUrl` trong `GET /api/users/me` và các API trả về người dùng khác | Lưu trên máy, người khác không thấy |
 | 2 | Trang cá nhân, Chỉnh sửa hồ sơ | Giới thiệu, tối đa 120 ký tự | Trường `bio` trong `GET` và `PATCH /api/users/me` | Lưu trên máy, người khác không thấy |
 | 2 | Người đã chặn | "Đã chặn 12/10/2026" | Trường `blockedAt` trong `GET /api/blocks` | Hiện ngày nếu chặn từ máy này, còn lại hiện `@username` |
 | 3 | Cài đặt | Tin nhắn mới, Cuộc gọi đến, Xem trước nội dung | Đăng ký và xóa token thiết bị để nhận push, kèm các tùy chọn này | Lưu trên máy, chưa có push |
@@ -86,8 +86,9 @@ await contactService.unblock(userId);
 | --- | --- |
 | `src/features/settings/*-screen.tsx` | 4 màn |
 | `src/features/settings/settings-layout.tsx` | Header, thẻ và dòng dùng chung |
-| `src/features/settings/use-profile.ts` | Ghép hồ sơ từ API với ảnh và giới thiệu trên máy. Khi có API, sửa ở đây |
+| `src/features/settings/use-profile.ts` | Ghép hồ sơ từ API với giới thiệu lưu trên máy. Ở chế độ demo, ảnh cũng lưu trên máy |
 | `src/features/settings/pick-avatar.ts` | Chọn, cắt và thu nhỏ ảnh |
+| `src/services/api-auth-service.ts` | `setAvatar`: upload hoặc xóa ảnh, rồi lưu `avatarUrl` mới vào phiên |
 | `src/features/settings/settings-store.ts` | Các công tắc và chất lượng video |
 | `src/services/contact.ts` | Danh sách chặn, chặn, bỏ chặn và ngày chặn |
 | `assets/settings/` | Icon tải từ Figma |
@@ -97,6 +98,7 @@ await contactService.unblock(userId);
 - Typecheck và lint pass. Đã đóng gói được web, Android và iOS, trước đợt chỉnh giao diện cuối theo Figma.
 - Đã chạy trên web ở chế độ demo: đổi ảnh và giới thiệu, tải lại trang, bỏ chặn, danh sách trống.
 - Đã chạy trên web với backend giả viết theo Swagger: trùng username, 52 người bị chặn qua hai trang, lỗi 500 rồi thử lại, làm mới token khi gặp 401, bỏ chặn, đăng xuất.
+- Đã chạy trên web với backend giả có API ảnh: upload ảnh, mở lại app và đăng nhập lại vẫn thấy ảnh, lỗi 413 hiện thông báo, xóa ảnh, ảnh trong danh sách chặn.
 - Đã so ảnh chụp 4 màn trên web với Figma ở kích thước 390 × 844.
 
 Chưa chạy với server thật và chưa chạy trên điện thoại.
@@ -109,9 +111,10 @@ Chạy `npm ci` và tạo lại development build, vì `expo-image-manipulator` 
 | --- | --- | --- |
 | Chỉnh sửa hồ sơ | Đổi họ tên và username, bấm Lưu, rồi mở lại app | Thông tin mới vẫn còn |
 | Chỉnh sửa hồ sơ | Nhập username đã có người dùng | Báo lỗi ngay dưới ô username |
-| Chỉnh sửa hồ sơ | Chụp ảnh, chọn ảnh từ thư viện, từ chối quyền camera, rồi xóa ảnh | Ảnh vuông và vẫn còn sau khi mở lại app. Từ chối quyền thì có thông báo |
+| Chỉnh sửa hồ sơ | Chụp ảnh, chọn ảnh từ thư viện, từ chối quyền camera, rồi xóa ảnh | Ảnh vuông, vẫn còn sau khi mở lại app và hiện ở máy khác khi đăng nhập cùng tài khoản. Từ chối quyền thì có thông báo |
 | Chỉnh sửa hồ sơ | Mở bàn phím ở ô Giới thiệu | Ô nhập không bị bàn phím che |
 | Cài đặt | Đổi từng công tắc và chất lượng video, rồi mở lại app | Lựa chọn được giữ |
 | Người đã chặn | Chặn một tài khoản thử qua Swagger, mở màn này, rồi bấm Bỏ chặn | Người đó hiện kèm `@username`, rồi biến mất. Số đếm trong Cài đặt giảm |
 | Người đã chặn | Tắt mạng rồi mở màn | Hiện lỗi và nút Thử lại |
 | Cài đặt | Đăng xuất, rồi đăng nhập tài khoản khác | Không thấy ảnh và giới thiệu của tài khoản trước |
+| Thiết lập hồ sơ | Đăng ký tài khoản mới, chọn ảnh, bấm tiếp tục | Ảnh hiện ở Trang cá nhân |

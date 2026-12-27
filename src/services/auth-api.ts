@@ -8,6 +8,7 @@ export interface ApiUserProfile {
   username: string;
   phone: string | null;
   displayName: string;
+  avatarUrl: string | null;
   createdAt: string;
 }
 
@@ -31,4 +32,13 @@ export const authApi = {
   getProfile: (token: string) => apiClient.requestData<ApiUserProfile>('/api/users/me', { token }),
   updateProfile: (token: string, json: UpdateApiUserProfile) =>
     apiClient.requestData<ApiUserProfile>('/api/users/me', { token, method: 'PATCH', json }),
+  /** The body is multipart, so fetch sets Content-Type with its boundary. */
+  setAvatar: (token: string, body: FormData) =>
+    apiClient.requestData<{ avatarUrl: string }>('/api/users/me/avatar', {
+      token,
+      method: 'PUT',
+      body,
+    }),
+  removeAvatar: (token: string) =>
+    apiClient.request<void>('/api/users/me/avatar', { token, method: 'DELETE' }),
 };

@@ -50,6 +50,8 @@ export interface AuthService {
   resendVerification(challenge: AuthChallenge): Promise<void>;
   resetPassword(resetToken: string, password: string): Promise<void>;
   completeProfile(session: Session, profile?: ProfileDraft): Promise<Session>;
+  /** Uploads a local image as the avatar, or removes it when imageUri is null. */
+  setAvatar(session: Session, imageUri: string | null): Promise<Session>;
   completePermissions(session: Session): Promise<Session>;
   logout(): Promise<void>;
   getSession(): Promise<Session | null>;

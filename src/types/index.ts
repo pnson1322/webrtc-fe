@@ -18,7 +18,10 @@ export interface User {
 }
 
 /** Someone the current user blocked. The date is missing when it is not known. */
-export interface BlockedUser extends Pick<User, 'id' | 'displayName' | 'username' | 'avatarColor'> {
+export interface BlockedUser extends Pick<
+  User,
+  'id' | 'displayName' | 'username' | 'avatarColor' | 'avatarUrl'
+> {
   blockedAt?: IsoDateTime;
 }
 

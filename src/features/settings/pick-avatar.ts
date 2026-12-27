@@ -4,7 +4,10 @@ import { Platform } from 'react-native';
 
 const avatarSize = 400;
 
-/** Returns a small square JPEG as a data URI, or undefined when the user cancels. */
+/**
+ * Returns a small square JPEG to upload, or undefined when the user cancels. Native gets a
+ * cache file; web gets a data URI, which still works after the page reloads in the demo.
+ */
 export async function pickAvatar(source: 'camera' | 'library'): Promise<string | undefined> {
   const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: ['images'],
@@ -33,11 +36,12 @@ export async function pickAvatar(source: 'camera' | 'library'): Promise<string |
     })
     .resize({ width: avatarSize, height: avatarSize })
     .renderAsync();
-  const { base64 } = await image.saveAsync({
+  const saved = await image.saveAsync({
     format: SaveFormat.JPEG,
     compress: 0.7,
-    base64: true,
+    base64: Platform.OS === 'web',
   });
-  if (!base64) throw new Error('Không thể xử lý ảnh này. Hãy chọn ảnh khác.');
-  return `data:image/jpeg;base64,${base64.replace(/^data:[^,]*,/, '')}`;
+  if (Platform.OS !== 'web') return saved.uri;
+  if (!saved.base64) throw new Error('Không thể xử lý ảnh này. Hãy chọn ảnh khác.');
+  return `data:image/jpeg;base64,${saved.base64.replace(/^data:[^,]*,/, '')}`;
 }
