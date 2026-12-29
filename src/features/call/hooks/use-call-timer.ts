@@ -1,8 +1,9 @@
+import { router } from 'expo-router';
 import { useEffect } from 'react';
 
 import { useAuth } from '@/features/auth/auth-provider';
 import { currentUser } from '@/mocks';
-import { webRtcEngine } from '@/services/webrtc-engine';
+import { isApiCallEnabled } from '@/services/call';
 
 import { useCallStore } from '../store/call-store';
 import type { CallPhase } from '../types';
@@ -16,30 +17,20 @@ export function formatCallDuration(totalSeconds: number): string {
 
 export function useCallSessionLifecycle(expectedPhase: Exclude<CallPhase, 'idle'>) {
   const { user } = useAuth();
+  const phase = useCallStore((s) => s.phase);
   const ensureSessionForPhase = useCallStore((s) => s.ensureSessionForPhase);
-  const tickTimer = useCallStore((s) => s.tickTimer);
-  const applyEngineStats = useCallStore((s) => s.applyEngineStats);
-  const bumpStreamVersion = useCallStore((s) => s.bumpStreamVersion);
 
   useEffect(() => {
-    ensureSessionForPhase(expectedPhase, user ?? currentUser);
-  }, [ensureSessionForPhase, expectedPhase, user]);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      tickTimer();
-    }, 1000);
-    const unsubStats = webRtcEngine.onStats((snapshot) => {
-      applyEngineStats(snapshot);
-    });
-    const unsubStream = webRtcEngine.onStreamChange(() => {
-      bumpStreamVersion();
-    });
-
-    return () => {
-      clearInterval(timer);
-      unsubStats();
-      unsubStream();
-    };
-  }, [tickTimer, applyEngineStats, bumpStreamVersion]);
+    if (!isApiCallEnabled) {
+      ensureSessionForPhase(expectedPhase, user ?? currentUser);
+      return;
+    }
+    if (phase === 'idle') {
+      if (router.canDismiss()) {
+        router.dismiss();
+      } else {
+        router.replace('/chats');
+      }
+    }
+  }, [ensureSessionForPhase, expectedPhase, phase, user]);
 }

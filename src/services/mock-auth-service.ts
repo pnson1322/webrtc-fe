@@ -63,6 +63,11 @@ export const mockAuthService: AuthService = {
       hasProfile: true,
     });
   },
+  async setAvatar(session) {
+    // SecureStore is too small for an image, so useProfile keeps the demo avatar instead.
+    if (!('token' in session)) throw new SessionExpiredError();
+    return session;
+  },
   async completePermissions(session) {
     if (!('token' in session)) throw new SessionExpiredError();
     return saveSession({ ...session, hasCompletedPermissions: true });

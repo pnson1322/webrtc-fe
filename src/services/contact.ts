@@ -43,6 +43,7 @@ interface ApiUserSummary {
   id: string;
   username: string;
   displayName: string;
+  avatarUrl: string | null;
 }
 
 interface ApiPage<T> {
@@ -229,10 +230,11 @@ const apiBlocks = {
       totalPages = meta.pagination.totalPages;
     }
     const dates = await readBlockDates();
-    return [...users.values()].map(({ id, username, displayName }) => ({
+    return [...users.values()].map(({ id, username, displayName, avatarUrl }) => ({
       id,
       username,
       displayName,
+      avatarUrl: avatarUrl ?? undefined,
       avatarColor: getAvatarColor(id),
       blockedAt: dates[id],
     }));
@@ -266,9 +268,9 @@ const mockBlocks: typeof apiBlocks = {
   async block(userId) {
     const user = mockUsers.find(({ id }) => id === userId);
     if (!user) throw new Error('Không tìm thấy người dùng.');
-    const { id, username, displayName, avatarColor } = user;
+    const { id, username, displayName, avatarColor, avatarUrl } = user;
     demoBlocked = [
-      { id, username, displayName, avatarColor, blockedAt: new Date().toISOString() },
+      { id, username, displayName, avatarColor, avatarUrl, blockedAt: new Date().toISOString() },
       ...demoBlocked.filter((blocked) => blocked.id !== userId),
     ];
   },

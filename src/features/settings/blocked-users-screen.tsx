@@ -91,7 +91,11 @@ export function BlockedUsersScreen() {
             {users.map((user, index) => (
               <View key={user.id} style={[styles.row, index > 0 && styles.divider]}>
                 <View style={styles.avatar}>
-                  <Avatar name={user.displayName} color={user.avatarColor} />
+                  <Avatar
+                    name={user.displayName}
+                    color={user.avatarColor}
+                    imageUrl={user.avatarUrl}
+                  />
                 </View>
                 <View style={styles.copy}>
                   <Text numberOfLines={1} style={styles.name}>

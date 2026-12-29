@@ -121,38 +121,39 @@ export class CallSocketError extends Error {
 export function getCallSocketErrorMessage(code: CallSocketErrorCode): string {
   switch (code) {
     case 'invalid_payload':
-      return 'Invalid call request payload.';
+      return 'Yêu cầu cuộc gọi không hợp lệ.';
     case 'not_friends':
-      return 'You can only call accepted friends.';
+      return 'Chỉ có thể gọi cho bạn bè đã kết bạn.';
     case 'already_in_call':
-      return 'You are already in another call.';
+      return 'Bạn đang ở trong một cuộc gọi khác.';
     case 'unavailable':
-      return 'The recipient is currently offline.';
+      return 'Người nhận hiện không trực tuyến.';
     case 'busy':
-      return 'The recipient is in another call.';
+      return 'Người nhận đang trong một cuộc gọi khác.';
     case 'call_not_found':
-      return 'This call no longer exists or has already ended.';
+      return 'Cuộc gọi đã kết thúc hoặc không còn tồn tại.';
     case 'invalid_state':
-      return 'This action is not allowed in the current call state.';
+      return 'Thao tác không hợp lệ ở trạng thái cuộc gọi hiện tại.';
     case 'group_not_found':
-      return 'Group not found or you are not a member.';
+      return 'Không tìm thấy nhóm hoặc bạn không phải thành viên.';
     case 'call_in_progress':
-      return 'A call is already running in this group.';
+      return 'Nhóm đã có cuộc gọi đang diễn ra.';
     case 'call_full':
-      return 'This group call has reached the maximum of 20 participants.';
+      return 'Cuộc gọi nhóm đã đủ tối đa 20 người.';
     case 'not_configured':
-      return 'Group calls are not configured on the server.';
+      return 'Máy chủ chưa cấu hình dịch vụ gọi nhóm.';
     case 'timeout':
-      return 'The server took too long to respond.';
+      return 'Máy chủ phản hồi quá lâu, vui lòng kiểm tra kết nối mạng.';
     case 'not_connected':
-      return 'Call signaling connection is not active.';
+      return 'Chưa kết nối được máy chủ cuộc gọi.';
     case 'internal_error':
     default:
-      return 'Unexpected server error. Please try again.';
+      return 'Đã có lỗi máy chủ. Vui lòng thử lại.';
   }
 }
 
 const DEFAULT_ACK_TIMEOUT_MS = 8000;
+const CONNECT_TIMEOUT_MS = 10000;
 
 type Listener<T> = (payload: T) => void;
 type VoidListener = () => void;
@@ -162,6 +163,7 @@ class CallsSocketClient {
   private isReplaced = false;
   private isDisconnecting = false;
   private isRefreshingOnUnauthorized = false;
+  private connectingPromise: Promise<void> | null = null;
 
   private connectListeners = new Set<VoidListener>();
   private disconnectListeners = new Set<Listener<string>>();
@@ -177,6 +179,12 @@ class CallsSocketClient {
   private groupCallStartedListeners = new Set<Listener<GroupCallStartedEvent>>();
   private groupCallEndedListeners = new Set<Listener<GroupCallEndedEvent>>();
 
+  constructor() {
+    callTokenProvider.onAuthExpired(() => {
+      this.disconnect();
+    });
+  }
+
   isConnected(): boolean {
     return Boolean(this.socket?.connected);
   }
@@ -185,39 +193,121 @@ class CallsSocketClient {
     return this.isReplaced;
   }
 
-  async connect(): Promise<void> {
-    const baseUrl = env.signalingUrl.replace(/\/+$/, '');
-    if (!baseUrl) return;
+  connect(): Promise<void> {
+    if (this.socket?.connected) {
+      return Promise.resolve();
+    }
+    if (this.connectingPromise) {
+      return this.connectingPromise;
+    }
+
+    const task = this.openConnection().finally(() => {
+      this.connectingPromise = null;
+    });
+    this.connectingPromise = task;
+    return task;
+  }
+
+  private async openConnection(): Promise<void> {
+    const baseUrl = (env.signalingUrl || env.apiUrl).replace(/\/+$/, '');
+    if (!baseUrl) {
+      throw new CallSocketError('not_connected', getCallSocketErrorMessage('not_connected'));
+    }
 
     const token = await callTokenProvider.getAccessToken();
-    if (!token) return;
+    if (!token) {
+      throw new CallSocketError('not_connected', 'Phiên đăng nhập chưa sẵn sàng.');
+    }
 
     this.isReplaced = false;
     this.isDisconnecting = false;
 
-    if (this.socket) {
-      if (!this.socket.connected) {
-        this.socket.connect();
-      }
-      return;
+    if (!this.socket) {
+      const socket = io(`${baseUrl}/calls`, {
+        auth: (send) => {
+          void callTokenProvider
+            .getAccessToken()
+            .then((currentToken) => {
+              send({ token: currentToken ?? '' });
+            })
+            .catch(() => {
+              send({ token: '' });
+            });
+        },
+        transports: ['websocket'],
+        autoConnect: false,
+        reconnection: true,
+      });
+
+      this.bindSocketEvents(socket);
+      this.socket = socket;
     }
 
-    const socket = io(`${baseUrl}/calls`, {
-      auth: (send) => {
-        send({ token: callTokenProvider.getCachedAccessToken() ?? '' });
-      },
-      transports: ['websocket'],
-      autoConnect: false,
-      reconnection: true,
-    });
+    if (!this.socket.connected) {
+      this.socket.connect();
+    }
 
-    this.bindSocketEvents(socket);
-    this.socket = socket;
-    socket.connect();
+    await this.waitForConnection(CONNECT_TIMEOUT_MS);
+  }
+
+  private waitForConnection(timeoutMs: number): Promise<void> {
+    const socket = this.socket;
+    if (!socket) {
+      return Promise.reject(
+        new CallSocketError('not_connected', getCallSocketErrorMessage('not_connected')),
+      );
+    }
+    if (socket.connected) {
+      return Promise.resolve();
+    }
+
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        socket.off('connect', onConnect);
+        socket.off('connect_error', onConnectError);
+        socket.off('session:replaced', onReplaced);
+      };
+
+      const finish = (error?: CallSocketError) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else resolve();
+      };
+
+      const onConnect = () => {
+        finish();
+      };
+
+      const onConnectError = (error: Error) => {
+        if (error.message === 'unauthorized') {
+          // Give the unauthorized refresh handler a chance to rotate the token and retry.
+          return;
+        }
+        finish(new CallSocketError('not_connected', getCallSocketErrorMessage('not_connected')));
+      };
+
+      const onReplaced = () => {
+        finish(new CallSocketError('not_connected', 'Phiên cuộc gọi đã chuyển sang thiết bị khác.'));
+      };
+
+      const timer = setTimeout(() => {
+        finish(new CallSocketError('timeout', getCallSocketErrorMessage('timeout')));
+      }, timeoutMs);
+
+      socket.on('connect', onConnect);
+      socket.on('connect_error', onConnectError);
+      socket.on('session:replaced', onReplaced);
+    });
   }
 
   disconnect(): void {
     this.isDisconnecting = true;
+    this.connectingPromise = null;
     if (this.socket) {
       this.socket.removeAllListeners();
       this.socket.disconnect();

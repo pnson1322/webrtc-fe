@@ -17,7 +17,7 @@ const AVATAR_COLORS = [
   colors.coralSoft,
 ] as const;
 
-/** Deterministic fallback avatar color, because the API has no avatar image yet. */
+/** Deterministic color behind the initials, shown when a user has no avatar image. */
 export function getAvatarColor(userId: string): string {
   let hash = 0;
   for (const character of userId) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;

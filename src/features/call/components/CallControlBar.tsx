@@ -1,10 +1,12 @@
 import Mic from 'lucide-react-native/icons/mic';
 import MicOff from 'lucide-react-native/icons/mic-off';
-import MonitorUp from 'lucide-react-native/icons/monitor-up';
 import PhoneOff from 'lucide-react-native/icons/phone-off';
 import SwitchCamera from 'lucide-react-native/icons/switch-camera';
 import Video from 'lucide-react-native/icons/video';
 import VideoOff from 'lucide-react-native/icons/video-off';
+import Volume2 from 'lucide-react-native/icons/volume-2';
+import VolumeX from 'lucide-react-native/icons/volume-x';
+import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { colors, radius } from '@/theme';
@@ -14,22 +16,26 @@ import { CallActionButton } from './CallActionButton';
 interface CallControlBarProps {
   micEnabled: boolean;
   cameraEnabled: boolean;
-  isScreenSharing: boolean;
+  speakerOn: boolean;
+  switchCameraDisabled?: boolean;
+  busy?: boolean;
   onToggleMic: () => void;
   onToggleCamera: () => void;
   onSwitchCamera: () => void;
-  onToggleScreenShare: () => void;
+  onToggleSpeaker: () => void;
   onEndCall: () => void;
 }
 
-export function CallControlBar({
+export const CallControlBar = memo(function CallControlBar({
   micEnabled,
   cameraEnabled,
-  isScreenSharing,
+  speakerOn,
+  switchCameraDisabled = false,
+  busy = false,
   onToggleMic,
   onToggleCamera,
   onSwitchCamera,
-  onToggleScreenShare,
+  onToggleSpeaker,
   onEndCall,
 }: CallControlBarProps) {
   return (
@@ -44,18 +50,20 @@ export function CallControlBar({
         icon={cameraEnabled ? Video : VideoOff}
         accessibilityLabel={cameraEnabled ? 'Tắt camera' : 'Bật camera'}
         variant={cameraEnabled ? 'default' : 'muted'}
+        disabled={busy}
         onPress={onToggleCamera}
       />
       <CallActionButton
         icon={SwitchCamera}
         accessibilityLabel="Đổi camera trước sau"
+        disabled={!cameraEnabled || switchCameraDisabled || busy}
         onPress={onSwitchCamera}
       />
       <CallActionButton
-        icon={MonitorUp}
-        accessibilityLabel={isScreenSharing ? 'Đang chia sẻ màn hình' : 'Chia sẻ màn hình'}
-        variant={isScreenSharing ? 'active' : 'default'}
-        onPress={onToggleScreenShare}
+        icon={speakerOn ? Volume2 : VolumeX}
+        accessibilityLabel={speakerOn ? 'Tắt loa ngoài' : 'Bật loa ngoài'}
+        variant={speakerOn ? 'active' : 'default'}
+        onPress={onToggleSpeaker}
       />
       <CallActionButton
         icon={PhoneOff}
@@ -65,7 +73,7 @@ export function CallControlBar({
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   bar: {

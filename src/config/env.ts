@@ -5,9 +5,12 @@ function readExtra(key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+const apiUrl = process.env.EXPO_PUBLIC_API_URL?.trim() || readExtra('apiUrl');
+
 export const env = {
-  apiUrl: process.env.EXPO_PUBLIC_API_URL?.trim() || readExtra('apiUrl'),
+  apiUrl,
   webApiProxy: process.env.EXPO_PUBLIC_WEB_API_PROXY === '1',
-  signalingUrl: readExtra('signalingUrl'),
-  turnUrl: readExtra('turnUrl'),
+  signalingUrl:
+    process.env.EXPO_PUBLIC_SIGNALING_URL?.trim() || readExtra('signalingUrl') || apiUrl,
+  turnUrl: process.env.EXPO_PUBLIC_TURN_URL?.trim() || readExtra('turnUrl'),
 };

@@ -67,7 +67,6 @@ function AppStack() {
   return (
     <ThemeProvider value={theme}>
       <StatusBar style="light" />
-      <CallSessionBridge />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
         <Stack.Screen name="index" options={{ animation: 'none' }} />
         <Stack.Protected guard={status !== 'ready'} redirectTo="/chats">
@@ -87,6 +86,7 @@ function AppStack() {
         </Stack.Protected>
         <Stack.Screen name="dev/components" options={{ title: 'Component dùng chung' }} />
       </Stack>
+      <CallSessionBridge />
     </ThemeProvider>
   );
 }

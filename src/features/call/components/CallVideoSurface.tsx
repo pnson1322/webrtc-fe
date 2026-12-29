@@ -1,4 +1,4 @@
-import { createElement, useCallback, type ComponentType } from 'react';
+import { createElement, memo, useCallback, type ComponentType } from 'react';
 import { Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { colors, fontFamily } from '@/theme';
@@ -51,7 +51,7 @@ interface CallVideoSurfaceProps {
   style?: StyleProp<ViewStyle>;
 }
 
-export function CallVideoSurface({
+export const CallVideoSurface = memo(function CallVideoSurface({
   stream,
   streamVersion,
   videoEnabled,
@@ -132,7 +132,7 @@ export function CallVideoSurface({
       {caption ? <Text style={styles.caption}>{caption}</Text> : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

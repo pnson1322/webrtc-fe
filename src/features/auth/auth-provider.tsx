@@ -28,6 +28,7 @@ interface AuthContextValue {
   resendVerification(): Promise<void>;
   resetPassword(code: string, password: string): Promise<void>;
   completeProfile(profile?: ProfileDraft): Promise<void>;
+  setAvatar(imageUri: string | null): Promise<void>;
   completePermissions(): Promise<void>;
   logout(): Promise<void>;
   getSession: typeof authService.getSession;
@@ -117,6 +118,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
     async completeProfile(profile) {
       if (!session) throw new SessionExpiredError();
       setSession(await authService.completeProfile(session, profile));
+    },
+    async setAvatar(imageUri) {
+      if (!session) throw new SessionExpiredError();
+      setSession(await authService.setAvatar(session, imageUri));
     },
     async completePermissions() {
       if (!session?.hasProfile) throw new Error('Hãy thiết lập hồ sơ trước.');

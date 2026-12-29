@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 import { env } from '@/config/env';
 import { colors } from '@/theme';
 import type { User } from '@/types';
@@ -59,6 +61,7 @@ function toUser(profile: ApiUserProfile): User {
     displayName: profile.displayName,
     username: profile.username,
     phone: profile.phone ?? undefined,
+    avatarUrl: profile.avatarUrl ?? undefined,
     avatarColor: colors.lime,
     isOnline: true,
   };
@@ -182,6 +185,24 @@ function saveProfile(access: ApiAccess, profile: ApiUserProfile, completed = fal
   });
 }
 
+async function toAvatarForm(imageUri: string) {
+  const form = new FormData();
+  if (Platform.OS === 'web') {
+    form.append('file', await (await fetch(imageUri)).blob(), 'avatar.jpg');
+  } else {
+    // React Native reads the file from its uri when it sends the request.
+    form.append('file', { uri: imageUri, name: 'avatar.jpg', type: 'image/jpeg' } as never);
+  }
+  return form;
+}
+
+const avatarErrors: Record<number, string> = {
+  400: 'Chỉ dùng được ảnh JPEG, PNG hoặc WebP.',
+  413: 'Ảnh lớn hơn 5 MB. Hãy chọn ảnh khác.',
+  502: 'Chưa lưu được ảnh đại diện. Hãy thử lại.',
+  503: 'Chưa đổi được ảnh đại diện lúc này. Hãy thử lại sau.',
+};
+
 export const apiAuthService: AuthService = {
   login: (credentials) =>
     runSessionTask(async () => {
@@ -241,6 +262,24 @@ export const apiAuthService: AuthService = {
       expected,
     );
     return saveProfile(access, data, true);
+  },
+  async setAvatar(expected, imageUri) {
+    let result: { data: string | null; access: ApiAccess };
+    try {
+      result = await withApiAccess(async (token) => {
+        if (!imageUri) return (await authApi.removeAvatar(token), null);
+        return (await authApi.setAvatar(token, await toAvatarForm(imageUri))).avatarUrl;
+      }, expected);
+    } catch (error) {
+      const message = error instanceof ApiError ? avatarErrors[error.status] : undefined;
+      throw message ? new Error(message) : error;
+    }
+    const { access, data: avatarUrl } = result;
+    return runSessionTask(async () => {
+      const current = await requireSession(access.generation);
+      const user = { ...current.user, avatarUrl: avatarUrl ?? undefined };
+      return saveSession({ ...current, user });
+    });
   },
   completePermissions: (expected) =>
     runSessionTask(async () => {

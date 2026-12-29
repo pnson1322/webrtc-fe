@@ -8,8 +8,9 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
     extra: {
       ...config.extra,
       apiUrl: process.env.EXPO_PUBLIC_API_URL?.trim() || process.env.API_URL?.trim() || '',
-      signalingUrl: process.env.SIGNALING_URL?.trim() ?? '',
-      turnUrl: process.env.TURN_URL?.trim() ?? '',
+      signalingUrl:
+        process.env.EXPO_PUBLIC_SIGNALING_URL?.trim() || process.env.SIGNALING_URL?.trim() || '',
+      turnUrl: process.env.EXPO_PUBLIC_TURN_URL?.trim() || process.env.TURN_URL?.trim() || '',
     },
   };
 }
