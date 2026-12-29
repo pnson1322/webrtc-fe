@@ -88,7 +88,13 @@ export interface ApiFriendRequest {
   id: string;
   username: string;
   displayName: string;
+  avatarUrl?: string | null;
   since: string;
+}
+
+interface ApiPaged<T> {
+  data: T[];
+  meta?: { pagination?: { totalPages: number } };
 }
 
 export interface Page<T> {
@@ -118,6 +124,26 @@ function callMessageText(call: ApiCallInfo): string {
     case 'ended':
       return kind;
   }
+}
+
+/** Fetches every page of a paginated list (max 50 per request). */
+async function listAllPages<T>(path: string): Promise<T[]> {
+  const items = new Map<string, T>();
+  let page = 1;
+  let totalPages = 1;
+  while (page <= totalPages) {
+    const separator = path.includes('?') ? '&' : '?';
+    const response = await authenticatedApiClient.request<ApiPaged<T>>(
+      `${path}${separator}page=${page}&limit=50`,
+    );
+    for (const item of response.data) {
+      const key = (item as { id?: string }).id ?? `${page}-${items.size}`;
+      items.set(key, item);
+    }
+    totalPages = response.meta?.pagination?.totalPages ?? 1;
+    page += 1;
+  }
+  return [...items.values()];
 }
 
 /** The API has no delivery or seen receipts, so saved messages are simply "sent". */
@@ -257,12 +283,14 @@ export const chatApi = {
     };
   },
 
-  /** GET /api/users/search */
+  /** GET /api/users/search (all pages, max 50 per request). */
   async searchUsers(q: string): Promise<ApiSearchResult[]> {
-    const response = await authenticatedApiClient.request<ApiEnvelope<ApiSearchResult[]>>(
-      `/api/users/search${query({ q })}`,
-    );
-    return response.data;
+    return listAllPages<ApiSearchResult>(`/api/users/search${query({ q })}`);
+  },
+
+  /** GET /api/friends/requests (all pages, max 50 per request). */
+  async listFriendRequests(direction: 'incoming' | 'outgoing'): Promise<ApiFriendRequest[]> {
+    return listAllPages<ApiFriendRequest>(`/api/friends/requests?direction=${direction}`);
   },
 };
 

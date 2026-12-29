@@ -40,6 +40,8 @@ export interface ChatService {
   setGroupAvatar(groupId: string, avatar: PickedAvatar): Promise<Conversation>;
   /** DELETE /api/groups/{groupId}/avatar — owner only. */
   deleteGroupAvatar(groupId: string): Promise<Conversation>;
+  /** Resolves the signed-in user's real id before optimistic local updates. */
+  getSelfId(): Promise<string>;
   sendMessage(input: SendMessageInput): Promise<Message>;
   createConversation(input: CreateConversationInput): Promise<Conversation>;
   addMembers(conversationId: string, memberIds: string[]): Promise<Conversation>;

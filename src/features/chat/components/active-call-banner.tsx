@@ -40,7 +40,11 @@ export function ActiveCallBanner({ conversation }: ActiveCallBannerProps) {
   const count = isThisCall ? participants.length : call.participantCount;
 
   async function handleJoin() {
-    await joinGroupCall({ conversationId: conversation.id, title: conversation.title });
+    await joinGroupCall({
+      conversationId: conversation.id,
+      title: conversation.title,
+      kind: call?.kind,
+    });
     router.push('/call/group');
   }
 

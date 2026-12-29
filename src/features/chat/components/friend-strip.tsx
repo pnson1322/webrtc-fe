@@ -28,7 +28,12 @@ export function FriendStrip({ friends, onPressFriend }: FriendStripProps) {
           style={({ pressed }) => [styles.item, pressed && styles.pressed]}
         >
           <View style={styles.ring}>
-            <Avatar name={friend.displayName} color={friend.avatarColor} size="lg" />
+            <Avatar
+            name={friend.displayName}
+            color={friend.avatarColor}
+            imageUrl={friend.avatarUrl}
+            size="lg"
+          />
           </View>
           <Text numberOfLines={1} style={styles.name}>
             {friend.displayName.split(' ').at(-1)}
