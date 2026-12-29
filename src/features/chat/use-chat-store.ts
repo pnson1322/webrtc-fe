@@ -258,10 +258,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   async sendMessage(input) {
     const conversationId = input.conversationId;
     const conversation = get().conversations.find(({ id }) => id === conversationId);
+    const selfId = get().currentUser?.id ?? (await chatService.getSelfId());
     const optimistic: Message = {
       id: `pending-${Date.now()}`,
       conversationId,
-      senderId: get().currentUser?.id ?? 'current-user',
+      senderId: selfId,
       type: input.type,
       text: input.text,
       mediaUrl: input.mediaUrl,

@@ -103,6 +103,7 @@ async function toFriendRequest(
     id: request.id,
     username: request.username,
     displayName: request.displayName,
+    avatarUrl: request.avatarUrl ?? undefined,
     avatarColor: getAvatarColor(request.id),
     isOnline: false,
   };
@@ -130,17 +131,13 @@ const apiContacts = {
   },
 
   async listRequests(): Promise<FriendRequest[]> {
-    const response = await authenticatedApiClient.request<{
-      data: ApiFriendRequest[];
-    }>('/api/friends/requests?direction=incoming');
-    return Promise.all(response.data.map((request) => toFriendRequest(request, 'incoming')));
+    const data = await chatApi.listFriendRequests('incoming');
+    return Promise.all(data.map((request) => toFriendRequest(request, 'incoming')));
   },
 
   async listOutgoingRequests(): Promise<FriendRequest[]> {
-    const response = await authenticatedApiClient.request<{
-      data: ApiFriendRequest[];
-    }>('/api/friends/requests?direction=outgoing');
-    return Promise.all(response.data.map((request) => toFriendRequest(request, 'outgoing')));
+    const data = await chatApi.listFriendRequests('outgoing');
+    return Promise.all(data.map((request) => toFriendRequest(request, 'outgoing')));
   },
 
   async searchUsers(query: string): Promise<User[]> {

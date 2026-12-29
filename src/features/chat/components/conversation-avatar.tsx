@@ -39,7 +39,13 @@ export function ConversationAvatar({
   const peer = peerOf(conversation, selfId);
   if (peer) {
     return (
-      <Avatar name={peer.displayName} color={peer.avatarColor} online={peer.isOnline} size={size} />
+      <Avatar
+        name={peer.displayName}
+        color={peer.avatarColor}
+        online={peer.isOnline}
+        imageUrl={peer.avatarUrl}
+        size={size}
+      />
     );
   }
   const side = groupSizes[size];

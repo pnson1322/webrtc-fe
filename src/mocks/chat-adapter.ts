@@ -59,6 +59,9 @@ export const mockChatAdapter: ChatService = {
   async getCurrentUser() {
     return currentUser;
   },
+  async getSelfId() {
+    return currentUser.id;
+  },
 
   async listConversations(cursor?: string): Promise<ConversationPage> {
     await wait();

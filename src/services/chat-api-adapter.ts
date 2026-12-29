@@ -248,6 +248,10 @@ export const apiChatAdapter: ChatService = {
     };
   },
 
+  async getSelfId() {
+    return (await getSessionUser()).id;
+  },
+
   async sendMessage(input) {
     if (input.type === 'image' || input.type === 'voice') {
       throw new ChatUnsupportedError(

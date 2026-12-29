@@ -3,7 +3,6 @@ import CheckCheck from 'lucide-react-native/icons/check-check';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Badge } from '@/components/ui';
-import { currentUser } from '@/mocks';
 import { colors, spacing, typography } from '@/theme';
 import type { Conversation } from '@/types';
 
@@ -15,14 +14,18 @@ interface ConversationRowProps {
   onPress: () => void;
 }
 
-export function ConversationRow({ conversation, onPress }: ConversationRowProps) {
+export function ConversationRow({
+  conversation,
+  onPress,
+  selfId,
+}: ConversationRowProps & { selfId: string }) {
   const last = conversation.lastMessage;
   const preview = formatMessagePreview({
     ...last,
-    isMine: last?.senderId === currentUser.id,
+    isMine: last?.senderId === selfId,
   });
   const showSenderPrefix =
-    conversation.type === 'group' && last && last.senderId !== currentUser.id;
+    conversation.type === 'group' && last && last.senderId !== selfId;
   const senderName = showSenderPrefix
     ? (conversation.members.find(({ id }) => id === last.senderId)?.displayName ?? '')
     : '';
@@ -35,13 +38,13 @@ export function ConversationRow({ conversation, onPress }: ConversationRowProps)
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
-      <ConversationAvatar conversation={conversation} selfId={currentUser.id} />
+      <ConversationAvatar conversation={conversation} selfId={selfId} />
       <View style={styles.copy}>
         <Text numberOfLines={1} style={styles.title}>
           {conversation.title}
         </Text>
         <View style={styles.previewLine}>
-          {last?.status === 'seen' && last.senderId === currentUser.id && (
+          {last?.status === 'seen' && last.senderId === selfId && (
             <CheckCheck size={14} color={colors.textMuted} />
           )}
           <Text numberOfLines={1} style={styles.subtitle}>

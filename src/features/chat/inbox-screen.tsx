@@ -39,6 +39,7 @@ export function InboxScreen() {
   const createConversation = useChatStore((state) => state.createConversation);
   const startRealtime = useChatStore((state) => state.startRealtime);
   const loadFriends = useChatStore((state) => state.loadFriends);
+  const currentUser = useChatStore((state) => state.currentUser);
   const conversationsCursor = useChatStore((state) => state.conversationsCursor);
   const loadingMoreConversations = useChatStore((state) => state.loadingMoreConversations);
 
@@ -167,7 +168,11 @@ export function InboxScreen() {
         data={filtered}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
-          <ConversationRow conversation={item} onPress={() => openConversation(item)} />
+          <ConversationRow
+            conversation={item}
+            selfId={currentUser?.id ?? ''}
+            onPress={() => openConversation(item)}
+          />
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListFooterComponent={
