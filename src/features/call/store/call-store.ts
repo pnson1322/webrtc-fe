@@ -87,6 +87,7 @@ interface SimulateIncomingInput {
 interface StartGroupInput {
   conversationId?: string;
   title?: string;
+  kind?: CallKind;
   members?: User[];
   selfUser?: User;
 }
@@ -471,15 +472,16 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     const members = input.members ?? DEFAULT_GROUP_MEMBERS;
     const conversationId = input.conversationId ?? 'du-an-q4';
     const title = input.title ?? 'Nhóm Dự án Q4';
+    const kind: CallKind = input.kind ?? 'video';
     const settings = useSettingsStore.getState().settings;
 
     await webRtcEngine.dispose();
-    const active = await callService.startCall(conversationId, 'video', { isGroup: true });
+    const active = await callService.startCall(conversationId, kind, { isGroup: true });
     webRtcEngine.setTransportKind('sfu');
     const useRealBackend = isRealCallBackendActive();
     const mediaResult = useRealBackend
       ? ({ ok: true, mode: 'signaling' } as const)
-      : await webRtcEngine.startSession('video', settings, get().cameraFacing);
+      : await webRtcEngine.startSession(kind, settings, get().cameraFacing);
 
     set({
       phase: 'group',
@@ -491,11 +493,11 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       isGroup: true,
       isCaller: true,
       endReason: null,
-      kind: 'video',
+      kind,
       engineMode: mediaResult.ok ? mediaResult.mode : 'mock',
       participants: useRealBackend ? get().participants : buildGroupParticipants(members, selfUser),
       micEnabled: true,
-      cameraEnabled: true,
+      cameraEnabled: kind === 'video',
       speakerOn: true,
       isOnHold: false,
       isScreenSharing: false,

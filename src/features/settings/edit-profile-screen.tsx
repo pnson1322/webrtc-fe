@@ -21,8 +21,30 @@ const lock = require('@/assets/settings/lock-muted.svg');
 interface Draft {
   displayName: string;
   username: string;
+  phone: string;
   bio: string;
   avatarUrl: string | undefined;
+}
+
+export function normalizePhoneInput(value: string) {
+  return value.replace(/[\s-]/g, '');
+}
+
+export function isValidPhone(value: string) {
+  return /^0\d{9,11}$/.test(normalizePhoneInput(value));
+}
+
+export function formatPhoneInput(value: string) {
+  return value.replace(/[^\d\s-]/g, '');
+}
+
+export function normalizeServerPhone(value: string | null | undefined) {
+  if (!value) return '';
+  return value.replace(/^(\d{4})(\d{3})(\d{4})$/, '$1 $2 $3');
+}
+
+export function serializePhone(value: string): string | null {
+  return normalizePhoneInput(value) || null;
 }
 
 export function EditProfileScreen() {
@@ -39,6 +61,7 @@ export function EditProfileScreen() {
   const saved: Draft = {
     displayName: profile.displayName,
     username: profile.username,
+    phone: normalizeServerPhone(profile.phone),
     bio: profile.bio ?? '',
     avatarUrl: profile.avatarUrl,
   };
@@ -46,13 +69,18 @@ export function EditProfileScreen() {
   const next: Draft = {
     displayName: draft.displayName.trim(),
     username: draft.username.trim().replace(/^@/, '').toLowerCase(),
+    phone: draft.phone.trim(),
     bio: draft.bio.trim(),
     avatarUrl: draft.avatarUrl,
   };
   const validUsername = /^[a-z][a-z0-9_.]{2,29}$/.test(next.username);
-  const changed = (Object.keys(saved) as (keyof Draft)[]).some((key) => next[key] !== saved[key]);
+  const phoneChanged = serializePhone(next.phone) !== serializePhone(saved.phone);
+  const validPhone = !phoneChanged || next.phone === '' || isValidPhone(next.phone);
+  const changed =
+    (Object.keys(saved) as (keyof Draft)[]).some((key) => next[key] !== saved[key]) ||
+    serializePhone(next.phone) !== serializePhone(saved.phone);
   const busy = action.busy || picture.busy;
-  const canSave = changed && validUsername && next.displayName !== '' && !busy;
+  const canSave = changed && validUsername && validPhone && next.displayName !== '' && !busy;
 
   function change(values: Partial<Draft>) {
     setChanges((current) => ({ ...current, ...values }));
@@ -62,9 +90,9 @@ export function EditProfileScreen() {
 
   function pickImage(source: 'camera' | 'library') {
     void picture.run(async () => {
-      const avatarUrl = await pickAvatar(source);
-      if (!avatarUrl) return;
-      change({ avatarUrl });
+      const picked = await pickAvatar(source);
+      if (!picked) return;
+      change({ avatarUrl: picked.uri });
       setShowPicker(false);
     });
   }
@@ -73,14 +101,15 @@ export function EditProfileScreen() {
     if (!canSave) return;
     void action.run(async () => {
       try {
-        await saveProfile(next);
+        await saveProfile({
+          ...next,
+          // `next.phone` is a normalized string here; null clears the phone on the backend.
+          phone: phoneChanged ? serializePhone(next.phone) : undefined,
+        });
       } catch (failure) {
         if (!(failure instanceof ApiError)) throw failure;
-        // Username is the only unique field this form sends.
-        const errors: RegistrationErrors =
-          failure.status === 409
-            ? { username: 'Tên người dùng này đã được sử dụng.' }
-            : getRegistrationApiErrors(failure);
+        // Username and phone are the unique fields this form sends.
+        const errors: RegistrationErrors = getRegistrationApiErrors(failure);
         setFieldErrors(errors);
         if (errors.form) throw new Error(errors.form);
         return;
@@ -188,6 +217,22 @@ export function EditProfileScreen() {
             (validUsername
               ? undefined
               : 'Dùng 3–30 ký tự: chữ không dấu, số, dấu _ hoặc dấu chấm, bắt đầu bằng chữ cái.')
+          }
+        />
+
+        <TextField
+          label="Số điện thoại"
+          placeholder="090 123 4567"
+          value={draft.phone}
+          onChangeText={(phone) => change({ phone: formatPhoneInput(phone) })}
+          maxLength={14}
+          keyboardType="phone-pad"
+          autoComplete="tel"
+          editable={!action.busy}
+          helperText="Để trống và lưu để xoá số điện thoại."
+          error={
+            fieldErrors.phone ??
+            (validPhone ? undefined : 'Dùng số điện thoại từ 10 đến 12 chữ số, bắt đầu bằng 0.')
           }
         />
 

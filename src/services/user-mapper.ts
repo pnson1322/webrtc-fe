@@ -6,6 +6,7 @@ export interface ApiUserSummaryLike {
   id: string;
   username: string;
   displayName: string;
+  avatarUrl?: string | null;
 }
 
 const AVATAR_COLORS = [
@@ -29,6 +30,7 @@ export function toUserSummary(summary: ApiUserSummaryLike): User {
     id: summary.id,
     username: summary.username,
     displayName: summary.displayName,
+    avatarUrl: summary.avatarUrl ?? undefined,
     avatarColor: getAvatarColor(summary.id),
     isOnline: false,
   };

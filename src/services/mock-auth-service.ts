@@ -53,7 +53,15 @@ export const mockAuthService: AuthService = {
   resetPassword: (resetToken, password) => post<void>('reset-password', { resetToken, password }),
   async completeProfile(session, profile) {
     if (!('token' in session)) throw new SessionExpiredError();
-    return saveSession({ ...session, user: { ...session.user, ...profile }, hasProfile: true });
+    return saveSession({
+      ...session,
+      user: {
+        ...session.user,
+        ...profile,
+        phone: profile?.phone === null ? undefined : (profile?.phone ?? session.user.phone),
+      },
+      hasProfile: true,
+    });
   },
   async completePermissions(session) {
     if (!('token' in session)) throw new SessionExpiredError();

@@ -4,8 +4,18 @@ import { Platform } from 'react-native';
 
 const avatarSize = 400;
 
-/** Returns a small square JPEG as a data URI, or undefined when the user cancels. */
-export async function pickAvatar(source: 'camera' | 'library'): Promise<string | undefined> {
+/** A picked image ready for upload as multipart/form-data `file`. */
+export interface PickedAvatar {
+  uri: string;
+  name: string;
+  mimeType: string;
+}
+
+/**
+ * Returns a small square JPEG ready to upload as `file`, or undefined when cancelled.
+ * The backend accepts JPEG, PNG or WebP up to 5 MB.
+ */
+export async function pickAvatar(source: 'camera' | 'library'): Promise<PickedAvatar | undefined> {
   const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: ['images'],
     allowsEditing: true,
@@ -33,11 +43,20 @@ export async function pickAvatar(source: 'camera' | 'library'): Promise<string |
     })
     .resize({ width: avatarSize, height: avatarSize })
     .renderAsync();
-  const { base64 } = await image.saveAsync({
+  const saved = await image.saveAsync({
     format: SaveFormat.JPEG,
     compress: 0.7,
-    base64: true,
+    base64: Platform.OS === 'web',
   });
-  if (!base64) throw new Error('Không thể xử lý ảnh này. Hãy chọn ảnh khác.');
-  return `data:image/jpeg;base64,${base64.replace(/^data:[^,]*,/, '')}`;
+  if (Platform.OS === 'web') {
+    if (!saved.base64) throw new Error('Không thể xử lý ảnh này. Hãy chọn ảnh khác.');
+    const response = await fetch(`data:image/jpeg;base64,${saved.base64.replace(/^data:[^,]*,/, '')}`);
+    const blob = await response.blob();
+    return { uri: URL.createObjectURL(blob), name: 'avatar.jpg', mimeType: 'image/jpeg' };
+  }
+  return {
+    uri: saved.uri,
+    name: saved.uri.split('/').pop() || 'avatar.jpg',
+    mimeType: 'image/jpeg',
+  };
 }

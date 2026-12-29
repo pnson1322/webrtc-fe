@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { mockChatFriends } from '@/mocks/chat-data';
+import type { PickedAvatar } from '@/features/settings/pick-avatar';
 import { chatService, type SendMessageInput } from '@/services/chat';
 import { contactService } from '@/services/contact';
 import type { Conversation, Message, User } from '@/types';
@@ -11,6 +12,9 @@ interface ChatState {
   conversations: Conversation[];
   conversationsStatus: LoadStatus;
   conversationsError: string | null;
+  /** Cursor for the next (older) page of conversations; null means no more. */
+  conversationsCursor: string | null;
+  loadingMoreConversations: boolean;
   friends: User[];
   /** Signed-in user, resolved from the session when the store starts. */
   currentUser: User | null;
@@ -29,11 +33,17 @@ interface ChatState {
   startRealtime: () => () => void;
   loadFriends: () => Promise<void>;
   loadConversations: () => Promise<void>;
+  loadMoreConversations: () => Promise<void>;
   loadMessages: (conversationId: string) => Promise<void>;
   loadMoreMessages: (conversationId: string) => Promise<void>;
   sendMessage: (input: SendMessageInput) => Promise<Message | null>;
   createConversation: (memberIds: string[], title?: string) => Promise<Conversation | null>;
   addMembers: (conversationId: string, memberIds: string[]) => Promise<Conversation | null>;
+  renameGroup: (groupId: string, name: string) => Promise<Conversation | null>;
+  deleteGroup: (groupId: string) => Promise<boolean>;
+  removeGroupMember: (groupId: string, userId: string) => Promise<Conversation | null>;
+  setGroupAvatar: (groupId: string, avatar: PickedAvatar) => Promise<Conversation | null>;
+  deleteGroupAvatar: (groupId: string) => Promise<Conversation | null>;
   markRead: (conversationId: string) => Promise<void>;
   setMuted: (conversationId: string, muted: boolean) => Promise<void>;
   leaveConversation: (conversationId: string) => Promise<void>;
@@ -114,10 +124,20 @@ function openRealtime(set: StoreSet, get: StoreGet): () => void {
   };
 }
 
+function mergeConversations(existing: Conversation[], incoming: Conversation[]): Conversation[] {
+  const byId = new Map<string, Conversation>();
+  for (const conversation of [...existing, ...incoming]) {
+    byId.set(conversation.id, { ...byId.get(conversation.id), ...conversation });
+  }
+  return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
 export const useChatStore = create<ChatState>()((set, get) => ({
   conversations: [],
   conversationsStatus: 'idle',
   conversationsError: null,
+  conversationsCursor: null,
+  loadingMoreConversations: false,
   // Friends come from the contact service. It is still a placeholder, so the
   // demo roster is used until Module 4 connects it.
   friends: mockChatFriends,
@@ -164,10 +184,31 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   async loadConversations() {
     set({ conversationsStatus: 'loading', conversationsError: null });
     try {
-      const conversations = await chatService.listConversations();
-      set({ conversations, conversationsStatus: 'ready' });
+      const page = await chatService.listConversations();
+      set({
+        conversations: page.conversations,
+        conversationsCursor: page.nextCursor,
+        conversationsStatus: 'ready',
+      });
     } catch (error) {
       set({ conversationsStatus: 'error', conversationsError: errorMessage(error) });
+    }
+  },
+
+  async loadMoreConversations() {
+    const cursor = get().conversationsCursor;
+    if (!cursor || get().loadingMoreConversations) return;
+    set({ loadingMoreConversations: true });
+    try {
+      const page = await chatService.listConversations(cursor);
+      set((state) => ({
+        conversations: mergeConversations(state.conversations, page.conversations),
+        conversationsCursor: page.nextCursor,
+      }));
+    } catch (error) {
+      set({ conversationsError: errorMessage(error) });
+    } finally {
+      set({ loadingMoreConversations: false });
     }
   },
 
@@ -301,6 +342,72 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       set((state) => ({
         conversations: state.conversations.map((item) =>
           item.id === conversationId ? conversation : item,
+        ),
+      }));
+      return conversation;
+    } catch {
+      return null;
+    }
+  },
+
+  async renameGroup(groupId, name) {
+    try {
+      const conversation = await chatService.renameGroup(groupId, name);
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === groupId ? { ...item, ...conversation } : item,
+        ),
+      }));
+      return conversation;
+    } catch {
+      return null;
+    }
+  },
+
+  async deleteGroup(groupId) {
+    try {
+      await chatService.deleteGroup(groupId);
+      get().removeConversation(groupId);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async removeGroupMember(groupId, userId) {
+    try {
+      const conversation = await chatService.removeGroupMember(groupId, userId);
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === groupId ? { ...item, ...conversation } : item,
+        ),
+      }));
+      return conversation;
+    } catch {
+      return null;
+    }
+  },
+
+  async setGroupAvatar(groupId, avatar) {
+    try {
+      const conversation = await chatService.setGroupAvatar(groupId, avatar);
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === groupId ? { ...item, ...conversation } : item,
+        ),
+      }));
+      return conversation;
+    } catch {
+      return null;
+    }
+  },
+
+  async deleteGroupAvatar(groupId) {
+    try {
+      const conversation = await chatService.deleteGroupAvatar(groupId);
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === groupId ? { ...item, ...conversation } : item,
         ),
       }));
       return conversation;

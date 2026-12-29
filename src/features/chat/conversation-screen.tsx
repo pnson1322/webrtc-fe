@@ -105,7 +105,11 @@ export function ConversationScreen() {
   async function handleVoiceCall() {
     if (!conversation) return;
     if (conversation.type === 'group') {
-      await startGroupCall({ conversationId: id, title: conversation.title });
+      await startGroupCall({
+        conversationId: id,
+        title: conversation.title,
+        kind: 'voice',
+      });
       router.push('/call/group');
       return;
     }

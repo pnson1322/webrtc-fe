@@ -45,9 +45,11 @@ export interface ApiMessage {
   createdAt: string;
 }
 
+/** Mirrors ChatGroupDto in the current OpenAPI contract. */
 export interface ApiChatGroup {
   id: string;
   name: string;
+  avatarUrl?: string | null;
 }
 
 export interface ApiChatListItem {
@@ -65,6 +67,7 @@ export interface ApiGroupMember extends ApiUserSummaryLike {
 export interface ApiGroup {
   id: string;
   name: string;
+  avatarUrl?: string | null;
   createdAt: string;
   members: ApiGroupMember[];
 }
@@ -72,6 +75,7 @@ export interface ApiGroup {
 export interface ApiGroupListItem {
   id: string;
   name: string;
+  avatarUrl?: string | null;
   memberCount: number;
   myRole: 'owner' | 'member';
 }
@@ -151,6 +155,7 @@ export function mapGroupToConversation(
     groupId: group.id,
     type: 'group',
     title: group.name,
+    avatarUrl: group.avatarUrl ?? undefined,
     members: group.members.map(toUserSummary),
     lastMessage,
     unreadCount,

@@ -35,9 +35,12 @@ export function InboxScreen() {
   const error = useChatStore((state) => state.conversationsError);
   const friends = useChatStore((state) => state.friends);
   const loadConversations = useChatStore((state) => state.loadConversations);
+  const loadMoreConversations = useChatStore((state) => state.loadMoreConversations);
   const createConversation = useChatStore((state) => state.createConversation);
   const startRealtime = useChatStore((state) => state.startRealtime);
   const loadFriends = useChatStore((state) => state.loadFriends);
+  const conversationsCursor = useChatStore((state) => state.conversationsCursor);
+  const loadingMoreConversations = useChatStore((state) => state.loadingMoreConversations);
 
   useEffect(() => startRealtime(), [startRealtime]);
 
@@ -60,6 +63,7 @@ export function InboxScreen() {
 
   const activeCall = conversations.find((conversation) => conversation.activeCall);
   const isLoading = status === 'loading' && conversations.length === 0;
+  const hasMore = Boolean(conversationsCursor) && !query.trim();
 
   function openConversation(conversation: Conversation) {
     router.push({ pathname: '/chat/[id]', params: { id: conversation.id } });
@@ -166,6 +170,18 @@ export function InboxScreen() {
           <ConversationRow conversation={item} onPress={() => openConversation(item)} />
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ListFooterComponent={
+          hasMore ? (
+            <View style={styles.moreRow}>
+              <Button
+                label={loadingMoreConversations ? 'Đang tải…' : 'Xem thêm cuộc trò chuyện'}
+                variant="ghost"
+                loading={loadingMoreConversations}
+                onPress={() => void loadMoreConversations()}
+              />
+            </View>
+          ) : undefined
+        }
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
       />
@@ -228,6 +244,7 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   listContent: { paddingBottom: spacing.xxl },
+  moreRow: { alignItems: 'center', paddingVertical: spacing.sm },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
   center: { alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xxxl },
   centerText: { ...typography.bodySmall, color: colors.textMuted },

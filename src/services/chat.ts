@@ -1,4 +1,5 @@
 import { env } from '@/config/env';
+import type { PickedAvatar } from '@/features/settings/pick-avatar';
 import { mockChatAdapter } from '@/mocks/chat-adapter';
 import type { Conversation, Message, User } from '@/types';
 
@@ -13,6 +14,12 @@ export interface CreateConversationInput {
   title?: string;
 }
 
+export interface ConversationPage {
+  conversations: Conversation[];
+  /** Pass back as `cursor` for the next (older) page; null means no more. */
+  nextCursor: string | null;
+}
+
 export interface MessagePage {
   /** Newest first, exactly in the order the backend returned them. */
   messages: Message[];
@@ -25,13 +32,23 @@ export interface ChatService {
   readonly isMock: boolean;
   /** The signed-in user, used to tell my messages from the peer's. */
   getCurrentUser(): Promise<User>;
-  listConversations(): Promise<Conversation[]>;
+  listConversations(cursor?: string): Promise<ConversationPage>;
   listMessages(conversationId: string, cursor?: string): Promise<MessagePage>;
   /** Group members and roles; direct chats resolve the peer from friends. */
   getConversation(conversationId: string): Promise<Conversation | null>;
+  /** PUT /api/groups/{groupId}/avatar — owner only, JPEG/PNG/WebP up to 5 MB. */
+  setGroupAvatar(groupId: string, avatar: PickedAvatar): Promise<Conversation>;
+  /** DELETE /api/groups/{groupId}/avatar — owner only. */
+  deleteGroupAvatar(groupId: string): Promise<Conversation>;
   sendMessage(input: SendMessageInput): Promise<Message>;
   createConversation(input: CreateConversationInput): Promise<Conversation>;
   addMembers(conversationId: string, memberIds: string[]): Promise<Conversation>;
+  /** PATCH /api/groups/{groupId} — owner only, 1-100 characters. */
+  renameGroup(groupId: string, name: string): Promise<Conversation>;
+  /** DELETE /api/groups/{groupId} — owner only. */
+  deleteGroup(groupId: string): Promise<void>;
+  /** DELETE /api/groups/{groupId}/members/{userId} — owner removes another member. */
+  removeGroupMember(groupId: string, userId: string): Promise<Conversation>;
   /** `messageId` moves the server read pointer forward when it is known. */
   markRead(conversationId: string, messageId?: string): Promise<void>;
   setMuted(conversationId: string, muted: boolean): Promise<void>;
@@ -56,6 +73,14 @@ export const chatBackendCapabilities = {
     'GET /api/chats',
     'GET /api/chats/users/{userId}/messages',
     'GET /api/chats/groups/{groupId}/messages',
+    'GET /api/groups/{groupId}',
+    'PATCH /api/groups/{groupId}',
+    'DELETE /api/groups/{groupId}',
+    'POST /api/groups/{groupId}/members',
+    'DELETE /api/groups/{groupId}/members/{userId}',
+    'GET /api/calls/groups/{groupId}',
+    'PUT /api/groups/{groupId}/avatar',
+    'DELETE /api/groups/{groupId}/avatar',
   ],
   socket: ['message:send', 'message:read', 'message:new'],
   missing: [

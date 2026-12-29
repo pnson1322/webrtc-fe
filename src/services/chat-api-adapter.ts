@@ -7,9 +7,16 @@ import {
   type ApiChatListItem,
   type ApiGroup,
 } from './chat-api';
-import type { ChatService, CreateConversationInput, MessagePage } from './chat';
+import type {
+  ChatService,
+  ConversationPage,
+  CreateConversationInput,
+  MessagePage,
+} from './chat';
+import { avatarApi } from './avatar-api';
 import { chatPreferences } from './chat-preferences';
 import { ChatSocketError, chatSocketClient, type ChatTarget } from './chat-socket';
+import { callsApi, type BackendGroupCallDto } from './calls-api';
 import { getSessionUser } from './session-user';
 import { toUserSummary, type ApiUserSummaryLike } from './user-mapper';
 
@@ -50,6 +57,26 @@ function targetOf(conversationId: string): ChatTarget {
     : { type: 'direct', userId: conversationId };
 }
 
+/** GET /api/calls/groups/{groupId} returns the call started before we came online. */
+function toActiveCall(running: BackendGroupCallDto | null): Conversation['activeCall'] {
+  if (!running) return undefined;
+  return {
+    callId: running.callId,
+    kind: running.type === 'video' ? 'video' : 'voice',
+    participantCount: running.participantCount,
+    startedAt: running.startedAt,
+  };
+}
+
+async function getRunningCall(groupId: string): Promise<Conversation['activeCall']> {
+  try {
+    return toActiveCall(await callsApi.getRunningGroupCall(groupId));
+  } catch {
+    // An unavailable or transient group-call lookup must not hide the chat.
+    return undefined;
+  }
+}
+
 function mapChatListItem(item: ApiChatListItem, self: User): Conversation | null {
   if (item.chat.type === 'direct' && item.chat.userId) {
     const conversationId = item.chat.userId;
@@ -75,6 +102,7 @@ function mapChatListItem(item: ApiChatListItem, self: User): Conversation | null
       groupId,
       type: 'group',
       title: item.group?.name ?? 'Nhóm',
+      avatarUrl: item.group?.avatarUrl ?? undefined,
       // Real members are loaded by listConversations through the group endpoint.
       members: [self],
       lastMessage,
@@ -132,21 +160,34 @@ async function ensureKnownUser(userId: string): Promise<User | undefined> {
   return knownUsers.get(userId);
 }
 
+async function hydrateGroup(conversation: Conversation & { groupId: string }): Promise<Conversation> {
+  const group = await chatApi.getGroup(conversation.groupId);
+  return {
+    ...conversation,
+    title: group.name,
+    avatarUrl: group.avatarUrl ?? undefined,
+    members: group.members.map(toUserSummary),
+    adminIds: group.members.filter(({ role }) => role === 'owner').map(({ id }) => id),
+    activeCall: await getRunningCall(conversation.groupId),
+  };
+}
+
 export const apiChatAdapter: ChatService = {
   isMock: false,
 
   getCurrentUser: getSessionUser,
 
-  async listConversations(): Promise<Conversation[]> {
+  async listConversations(cursor?: string): Promise<ConversationPage> {
     const self = await getSessionUser();
     knownUsers.set(self.id, self);
 
-    const page = await chatApi.listChats({ limit: PAGE_LIMIT });
+    const page = await chatApi.listChats({ limit: PAGE_LIMIT, cursor });
     const conversations = page.items
       .map((item) => mapChatListItem(item, self))
       .filter((item): item is Conversation => item !== null);
 
-    // The chat list only carries a group name, so members come from the group endpoint.
+    // The chat list only carries a group name, so members and running group
+    // calls come from the group and call endpoints.
     await Promise.allSettled(
       conversations
         .filter(
@@ -154,12 +195,12 @@ export const apiChatAdapter: ChatService = {
             conversation.type === 'group' && Boolean(conversation.groupId),
         )
         .map(async (conversation) => {
-          const group = await chatApi.getGroup(conversation.groupId);
-          conversation.members = group.members.map(toUserSummary);
-          conversation.title = group.name;
-          conversation.adminIds = group.members
-            .filter(({ role }) => role === 'owner')
-            .map(({ id }) => id);
+          const hydrated = await hydrateGroup(conversation);
+          conversation.title = hydrated.title;
+          conversation.avatarUrl = hydrated.avatarUrl;
+          conversation.members = hydrated.members;
+          conversation.adminIds = hydrated.adminIds;
+          conversation.activeCall = hydrated.activeCall;
         }),
     );
 
@@ -168,7 +209,7 @@ export const apiChatAdapter: ChatService = {
       if (muted.has(conversation.id)) conversation.muted = true;
     }
 
-    return conversations;
+    return { conversations, nextCursor: page.nextCursor };
   },
 
   async listMessages(conversationId, cursor?: string): Promise<MessagePage> {
@@ -189,7 +230,10 @@ export const apiChatAdapter: ChatService = {
 
     if (knownGroupIds.has(conversationId)) {
       const group = await chatApi.getGroup(conversationId);
-      return mapGroupToConversation(group);
+      return {
+        ...mapGroupToConversation(group),
+        activeCall: await getRunningCall(conversationId),
+      };
     }
 
     const peer = knownUsers.get(conversationId);
@@ -250,6 +294,43 @@ export const apiChatAdapter: ChatService = {
   async addMembers(conversationId, memberIds): Promise<Conversation> {
     await chatApi.addGroupMembers(conversationId, memberIds);
     const group: ApiGroup = await chatApi.getGroup(conversationId);
+    return mapGroupToConversation(group);
+  },
+
+  async renameGroup(groupId, name): Promise<Conversation> {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.length > 100) {
+      throw new Error('Tên nhóm phải từ 1 đến 100 ký tự.');
+    }
+    await chatApi.renameGroup(groupId, trimmed);
+    const group = await chatApi.getGroup(groupId);
+    knownGroupIds.add(groupId);
+    return mapGroupToConversation(group);
+  },
+
+  async deleteGroup(groupId): Promise<void> {
+    await chatApi.deleteGroup(groupId);
+    knownGroupIds.delete(groupId);
+  },
+
+  async removeGroupMember(groupId, userId): Promise<Conversation> {
+    await chatApi.removeGroupMember(groupId, userId);
+    const group = await chatApi.getGroup(groupId);
+    knownGroupIds.add(groupId);
+    return mapGroupToConversation(group);
+  },
+
+  async setGroupAvatar(groupId, avatar): Promise<Conversation> {
+    const { avatarUrl } = await avatarApi.setGroupAvatar(groupId, avatar);
+    const group = await chatApi.getGroup(groupId);
+    knownGroupIds.add(groupId);
+    return { ...mapGroupToConversation(group), avatarUrl };
+  },
+
+  async deleteGroupAvatar(groupId): Promise<Conversation> {
+    await avatarApi.deleteGroupAvatar(groupId);
+    const group = await chatApi.getGroup(groupId);
+    knownGroupIds.add(groupId);
     return mapGroupToConversation(group);
   },
 

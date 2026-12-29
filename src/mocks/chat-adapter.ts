@@ -1,5 +1,7 @@
+import type { PickedAvatar } from '@/features/settings/pick-avatar';
 import type {
   ChatService,
+  ConversationPage,
   CreateConversationInput,
   MessagePage,
   SendMessageInput,
@@ -58,12 +60,14 @@ export const mockChatAdapter: ChatService = {
     return currentUser;
   },
 
-  async listConversations() {
+  async listConversations(cursor?: string): Promise<ConversationPage> {
     await wait();
-    return conversations
+    const items = conversations
       .map(withLastMessage)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(cloneConversation);
+    // The demo adapter has a single in-memory page.
+    return { conversations: items, nextCursor: null };
   },
 
   async listMessages(conversationId, cursor?: string): Promise<MessagePage> {
@@ -170,6 +174,53 @@ export const mockChatAdapter: ChatService = {
       conversation.type = 'group';
       conversation.title = `Nhóm ${conversation.title} & ${conversation.members.length - 2} người`;
     }
+    return cloneConversation(withLastMessage(conversation));
+  },
+
+  async renameGroup(groupId, name) {
+    await wait();
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.length > 100) throw new Error('Tên nhóm phải từ 1 đến 100 ký tự.');
+    const conversation = conversations.find(({ id }) => id === groupId);
+    if (!conversation) throw new Error('Không tìm thấy nhóm.');
+    conversation.title = trimmed;
+    return cloneConversation(withLastMessage(conversation));
+  },
+
+  async deleteGroup(groupId) {
+    await wait();
+    const index = conversations.findIndex(({ id }) => id === groupId);
+    if (index >= 0) conversations.splice(index, 1);
+    for (let position = messages.length - 1; position >= 0; position -= 1) {
+      if (messages[position].conversationId === groupId) messages.splice(position, 1);
+    }
+    subscribers.delete(groupId);
+  },
+
+  async removeGroupMember(groupId, userId) {
+    await wait();
+    const conversation = conversations.find(({ id }) => id === groupId);
+    if (!conversation) throw new Error('Không tìm thấy nhóm.');
+    conversation.members = conversation.members.filter((member) => member.id !== userId);
+    if (conversation.adminIds) {
+      conversation.adminIds = conversation.adminIds.filter((id) => id !== userId);
+    }
+    return cloneConversation(withLastMessage(conversation));
+  },
+
+  async setGroupAvatar(groupId, avatar: PickedAvatar) {
+    await wait();
+    const conversation = conversations.find(({ id }) => id === groupId);
+    if (!conversation) throw new Error('Không tìm thấy nhóm.');
+    conversation.avatarUrl = avatar.uri;
+    return cloneConversation(withLastMessage(conversation));
+  },
+
+  async deleteGroupAvatar(groupId) {
+    await wait();
+    const conversation = conversations.find(({ id }) => id === groupId);
+    if (!conversation) throw new Error('Không tìm thấy nhóm.');
+    conversation.avatarUrl = undefined;
     return cloneConversation(withLastMessage(conversation));
   },
 

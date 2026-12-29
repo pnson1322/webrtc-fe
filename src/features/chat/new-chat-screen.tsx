@@ -179,7 +179,7 @@ export function NewChatScreen() {
             placeholderTextColor={colors.textMuted}
             value={groupName}
             onChangeText={setGroupName}
-            maxLength={60}
+            maxLength={100}
             style={styles.groupName}
           />
         )}
