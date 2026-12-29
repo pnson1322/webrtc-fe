@@ -1,10 +1,10 @@
 import Check from 'lucide-react-native/icons/check';
 import X from 'lucide-react-native/icons/x';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar, Button, Card, IconButton, ListRow, TextField } from '@/components/ui';
-import { mockFriends } from '@/mocks';
+import { useChatStore } from '@/features/chat/use-chat-store';
 import { colors, radius, spacing, typography } from '@/theme';
 import type { User } from '@/types';
 
@@ -21,19 +21,25 @@ export function InviteParticipantSheet({
   onClose,
   onInvite,
 }: InviteParticipantSheetProps) {
+  const friends = useChatStore((state) => state.friends);
+  const loadFriends = useChatStore((state) => state.loadFriends);
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  useEffect(() => {
+    if (visible) void loadFriends();
+  }, [visible, loadFriends]);
+
   const candidates = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return mockFriends.filter(
+    const q = query.trim().toLocaleLowerCase('vi');
+    return friends.filter(
       (friend) =>
         !existingIds.includes(friend.id) &&
         (!q ||
-          friend.displayName.toLowerCase().includes(q) ||
-          friend.username.toLowerCase().includes(q)),
+          friend.displayName.toLocaleLowerCase('vi').includes(q) ||
+          friend.username.toLocaleLowerCase('vi').includes(q)),
     );
-  }, [existingIds, query]);
+  }, [existingIds, friends, query]);
 
   function toggleUser(id: string) {
     setSelectedIds((prev) =>
@@ -42,7 +48,7 @@ export function InviteParticipantSheet({
   }
 
   function handleConfirm() {
-    const picked = mockFriends.filter((f) => selectedIds.includes(f.id));
+    const picked = friends.filter((f) => selectedIds.includes(f.id));
     setSelectedIds([]);
     setQuery('');
     onInvite(picked);
@@ -78,6 +84,7 @@ export function InviteParticipantSheet({
                       <Avatar
                         name={friend.displayName}
                         color={friend.avatarColor}
+                        imageUrl={friend.avatarUrl}
                         online={friend.isOnline}
                       />
                     }

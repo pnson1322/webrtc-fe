@@ -29,7 +29,10 @@ export type MockSession = SessionState & { token: string };
 export type ApiSession = SessionState & AuthTokens;
 export type Session = MockSession | ApiSession;
 
-export type ProfileDraft = Pick<User, 'displayName' | 'username' | 'bio'>;
+export type ProfileDraft = Pick<User, 'displayName' | 'username' | 'bio'> & {
+  /** A phone string updates it; null clears it; undefined leaves it unchanged. */
+  phone?: string | null;
+};
 
 export type VerifyOtpResult =
   { purpose: 'sign-in'; session: Session } | { purpose: 'reset'; resetToken: string };

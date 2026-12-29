@@ -6,6 +6,7 @@ import Link2 from 'lucide-react-native/icons/link-2';
 import Lock from 'lucide-react-native/icons/lock';
 import MessageCircle from 'lucide-react-native/icons/message-circle';
 import Phone from 'lucide-react-native/icons/phone';
+import NotepadText from 'lucide-react-native/icons/notepad-text';
 import Search from 'lucide-react-native/icons/search';
 import SearchX from 'lucide-react-native/icons/search-x';
 import UserPlus from 'lucide-react-native/icons/user-plus';
@@ -127,11 +128,15 @@ function groupLetter(displayName: string) {
 export function ContactsScreen() {
   const [friends, setFriends] = useState<User[]>([]);
   const [requests, setRequests] = useState<FriendRequest[]>([]);
+  const [outgoing, setOutgoing] = useState<FriendRequest[]>([]);
+  const [showOutgoing, setShowOutgoing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   /** Người đang chờ xác nhận chặn; chặn hủy luôn kết bạn và lời mời. */
   const [pendingBlock, setPendingBlock] = useState<User | null>(null);
+  /** Bạn bè đang chờ xác nhận hủy kết bạn. */
+  const [pendingUnfriend, setPendingUnfriend] = useState<User | null>(null);
 
   const createConversation = useChatStore((state) => state.createConversation);
   const loadFriendStrip = useChatStore((state) => state.loadFriends);
@@ -141,12 +146,14 @@ export function ContactsScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [friendList, incoming] = await Promise.all([
+      const [friendList, incoming, sent] = await Promise.all([
         contactService.listFriends(),
         contactService.listRequests(),
+        contactService.listOutgoingRequests().catch(() => [] as FriendRequest[]),
       ]);
       setFriends(friendList);
       setRequests(incoming.filter((request) => request.status === 'pending'));
+      setOutgoing(sent.filter((request) => request.status === 'pending'));
     } catch (loadError) {
       setError(errorMessage(loadError));
     } finally {
@@ -158,13 +165,15 @@ export function ContactsScreen() {
     let cancelled = false;
     void (async () => {
       try {
-        const [friendList, incoming] = await Promise.all([
+        const [friendList, incoming, sent] = await Promise.all([
           contactService.listFriends(),
           contactService.listRequests(),
+          contactService.listOutgoingRequests().catch(() => [] as FriendRequest[]),
         ]);
         if (cancelled) return;
         setFriends(friendList);
         setRequests(incoming.filter((request) => request.status === 'pending'));
+        setOutgoing(sent.filter((request) => request.status === 'pending'));
       } catch (loadError) {
         if (!cancelled) setError(errorMessage(loadError));
       } finally {
@@ -246,6 +255,37 @@ export function ContactsScreen() {
     }
   }
 
+  async function handleUnfriend() {
+    const person = pendingUnfriend;
+    if (!person) return;
+    setPendingUnfriend(null);
+    setBusy(person.id, true);
+    setError(null);
+    try {
+      await contactService.removeFriend(person.id);
+      setFriends((previous) => previous.filter((friend) => friend.id !== person.id));
+      await loadFriendStrip();
+    } catch (unfriendError) {
+      setError(errorMessage(unfriendError));
+    } finally {
+      setBusy(person.id, false);
+    }
+  }
+
+  async function cancelOutgoing(request: FriendRequest) {
+    const person = request.to;
+    setBusy(request.id, true);
+    setError(null);
+    try {
+      await contactService.cancelRequest(person.id);
+      setOutgoing((previous) => previous.filter((item) => item.to.id !== person.id));
+    } catch (cancelError) {
+      setError(errorMessage(cancelError));
+    } finally {
+      setBusy(request.id, false);
+    }
+  }
+
   async function handleBlock() {
     const person = pendingBlock;
     if (!person) return;
@@ -260,6 +300,7 @@ export function ContactsScreen() {
       setRequests((previous) =>
         previous.filter((request) => request.from.id !== person.id),
       );
+      setOutgoing((previous) => previous.filter((request) => request.to.id !== person.id));
       await Promise.all([load(), loadFriendStrip()]);
     } catch (blockError) {
       setError(errorMessage(blockError));
@@ -350,6 +391,55 @@ export function ContactsScreen() {
               </Card>
             )}
 
+            {outgoing.length > 0 && (
+              <Card style={styles.requestsCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Lời mời đã gửi"
+                  onPress={() => setShowOutgoing((previous) => !previous)}
+                  style={styles.requestsHeader}
+                >
+                  <Text style={styles.requestsTitle}>Lời mời đã gửi</Text>
+                  <View style={styles.outgoingHeaderRight}>
+                    <Badge count={outgoing.length} color="lime" />
+                    <Text style={styles.outgoingToggle}>
+                      {showOutgoing ? 'Ẩn' : 'Xem'}
+                    </Text>
+                  </View>
+                </Pressable>
+                {showOutgoing &&
+                  outgoing.map((request) => {
+                    const person = request.to;
+                    const busy = busyIds.has(request.id);
+                    return (
+                      <View key={request.id} style={styles.requestRow}>
+                        <Avatar
+                          name={person.displayName}
+                          color={person.avatarColor}
+                          imageUrl={person.avatarUrl}
+                          size="md"
+                        />
+                        <View style={styles.rowCopy}>
+                          <Text numberOfLines={1} style={styles.rowTitle}>
+                            {person.displayName}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.rowSubtitle}>
+                            {`@${person.username}`}
+                          </Text>
+                        </View>
+                        <PillButton
+                          label="Huỷ lời mời"
+                          variant="surface"
+                          loading={busy}
+                          disabled={busy}
+                          onPress={() => void cancelOutgoing(request)}
+                        />
+                      </View>
+                    );
+                  })}
+              </Card>
+            )}
+
             {friends.length === 0 ? (
               <EmptyState
                 icon={UserPlus}
@@ -403,6 +493,12 @@ export function ContactsScreen() {
                           icon={<Phone size={20} color={colors.lime} />}
                         />
                         <CircleButton
+                          label={`Huỷ kết bạn với ${friend.displayName}`}
+                          disabled={busy}
+                          onPress={() => setPendingUnfriend(friend)}
+                          icon={<NotepadText size={18} color={colors.textMuted} />}
+                        />
+                        <CircleButton
                           label={`Chặn ${friend.displayName}`}
                           disabled={busy}
                           onPress={() => setPendingBlock(friend)}
@@ -417,6 +513,14 @@ export function ContactsScreen() {
           </>
         )}
       </View>
+      <ConfirmSheet
+        visible={pendingUnfriend !== null}
+        title={`Huỷ kết bạn với ${pendingUnfriend?.displayName ?? ''}?`}
+        description="Hai người sẽ không còn là bạn bè. Bạn có thể gửi lời mời kết bạn lại sau này."
+        confirmLabel="Huỷ kết bạn"
+        onCancel={() => setPendingUnfriend(null)}
+        onConfirm={() => void handleUnfriend()}
+      />
       <ConfirmSheet
         visible={pendingBlock !== null}
         title={`Chặn ${pendingBlock?.displayName ?? ''}?`}
@@ -822,8 +926,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   requestsCard: { gap: spacing.md, paddingVertical: spacing.lg },
-  requestsHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  requestsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   requestsTitle: { ...typography.bodyStrong, color: colors.text },
+  outgoingHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  outgoingToggle: { ...typography.caption, color: colors.lime },
   requestRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   group: { gap: spacing.xs },
   groupLetter: {

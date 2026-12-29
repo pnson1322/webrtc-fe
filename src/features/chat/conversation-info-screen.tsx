@@ -1,28 +1,40 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
+import Camera from 'lucide-react-native/icons/camera';
 import MessageCircle from 'lucide-react-native/icons/message-circle';
+import Pencil from 'lucide-react-native/icons/pencil';
 import Phone from 'lucide-react-native/icons/phone';
 import Search from 'lucide-react-native/icons/search';
 import Trash2 from 'lucide-react-native/icons/trash-2';
+import UserMinus from 'lucide-react-native/icons/user-minus';
 import UserPlus from 'lucide-react-native/icons/user-plus';
 import UserRoundX from 'lucide-react-native/icons/user-round-x';
 import Video from 'lucide-react-native/icons/video';
+import X from 'lucide-react-native/icons/x';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Avatar, Button, Card, Chip, EmptyState, Toggle } from '@/components/ui';
+import { Avatar, Button, Card, Chip, EmptyState, TextField, Toggle } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth-provider';
 import { InviteParticipantSheet } from '@/features/call/components/InviteParticipantSheet';
 import { useCallStore } from '@/features/call/store/call-store';
 import { currentUser } from '@/mocks';
+import { pickAvatar } from '@/features/settings/pick-avatar';
 import { contactService } from '@/services/contact';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme';
+import type { User } from '@/types';
 
 import { ConfirmSheet } from './components/confirm-sheet';
 import { ConversationAvatar } from './components/conversation-avatar';
 import { contentMaxWidth } from './layout';
 import { useChatStore } from './use-chat-store';
+
+type PendingAction =
+  | { type: 'leave' }
+  | { type: 'block' }
+  | { type: 'delete-group' }
+  | { type: 'remove-member'; member: User };
 
 export function ConversationInfoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -36,11 +48,22 @@ export function ConversationInfoScreen() {
   const leaveConversation = useChatStore((state) => state.leaveConversation);
   const removeConversation = useChatStore((state) => state.removeConversation);
   const addMembers = useChatStore((state) => state.addMembers);
+  const renameGroup = useChatStore((state) => state.renameGroup);
+  const deleteGroup = useChatStore((state) => state.deleteGroup);
+  const removeGroupMember = useChatStore((state) => state.removeGroupMember);
+  const setGroupAvatar = useChatStore((state) => state.setGroupAvatar);
+  const deleteGroupAvatar = useChatStore((state) => state.deleteGroupAvatar);
   const startGroupCall = useCallStore((state) => state.startGroupCall);
   const startOutgoingCall = useCallStore((state) => state.startOutgoingCall);
   const [inviteVisible, setInviteVisible] = useState(false);
-  const [pendingAction, setPendingAction] = useState<'leave' | 'block' | null>(null);
+  const [renameVisible, setRenameVisible] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
 
   // The backend has no media endpoint, so this lists what the thread already loaded.
   const loadedMessages = useChatStore((state) => state.messages[id]);
@@ -56,14 +79,63 @@ export function ConversationInfoScreen() {
 
   const isGroup = conversation?.type === 'group';
   const peer = conversation?.members.find((member) => member.id !== self.id);
-  const isAdmin = useMemo(
-    () => Boolean(conversation?.adminIds?.includes(self.id)) || !isGroup,
-    [conversation, isGroup, self.id],
-  );
+  const isOwner = Boolean(isGroup && conversation?.adminIds?.includes(self.id));
+  // Any member can add their friends to a group; 1:1 chats have no group endpoint.
+  const canAddMembers = Boolean(isGroup);
 
   function goBack() {
     if (router.canGoBack()) router.back();
     else router.replace({ pathname: '/chat/[id]', params: { id } });
+  }
+
+  function openRename() {
+    setRenameValue(conversation?.title ?? '');
+    setRenameError(null);
+    setRenameVisible(true);
+  }
+
+  async function handleRename() {
+    if (!conversation || submitting) return;
+    const name = renameValue.trim();
+    if (name.length < 1 || name.length > 100) {
+      setRenameError('Tên nhóm phải từ 1 đến 100 ký tự.');
+      return;
+    }
+    setSubmitting(true);
+    const updated = await renameGroup(conversation.id, name);
+    setSubmitting(false);
+    if (!updated) {
+      setRenameError('Không đổi tên nhóm được. Hãy thử lại.');
+      return;
+    }
+    setRenameVisible(false);
+  }
+
+  async function handlePickGroupAvatar(source: 'camera' | 'library') {
+    if (!conversation || avatarBusy) return;
+    setAvatarPickerOpen(false);
+    setActionError(null);
+    try {
+      const picked = await pickAvatar(source);
+      if (!picked) return;
+      setAvatarBusy(true);
+      const updated = await setGroupAvatar(conversation.id, picked);
+      if (!updated) setActionError('Không cập nhật được ảnh nhóm. Hãy thử lại.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không cập nhật được ảnh nhóm.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleDeleteGroupAvatar() {
+    if (!conversation || avatarBusy) return;
+    setAvatarPickerOpen(false);
+    setActionError(null);
+    setAvatarBusy(true);
+    const updated = await deleteGroupAvatar(conversation.id);
+    setAvatarBusy(false);
+    if (!updated) setActionError('Không xoá được ảnh nhóm. Hãy thử lại.');
   }
 
   async function handleLeave() {
@@ -76,6 +148,23 @@ export function ConversationInfoScreen() {
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không rời hội thoại được.');
     }
+  }
+
+  async function handleDeleteGroup() {
+    if (!conversation) return;
+    setPendingAction(null);
+    setActionError(null);
+    const deleted = await deleteGroup(conversation.id);
+    if (deleted) router.replace('/chats');
+    else setActionError('Không xoá nhóm được. Hãy thử lại.');
+  }
+
+  async function handleRemoveMember(member: User) {
+    if (!conversation) return;
+    setPendingAction(null);
+    setActionError(null);
+    const updated = await removeGroupMember(conversation.id, member.id);
+    if (!updated) setActionError('Không xoá thành viên được. Hãy thử lại.');
   }
 
   async function handleBlock() {
@@ -95,7 +184,7 @@ export function ConversationInfoScreen() {
   async function handleCall(kind: 'voice' | 'video') {
     if (!conversation) return;
     if (isGroup) {
-      await startGroupCall({ conversationId: conversation.id, title: conversation.title });
+      await startGroupCall({ conversationId: conversation.id, title: conversation.title, kind });
       router.push('/call/group');
       return;
     }
@@ -158,7 +247,44 @@ export function ConversationInfoScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.identity}>
-          <ConversationAvatar conversation={conversation} selfId={self.id} size="xl" />
+          <View style={styles.avatarWrap}>
+            <ConversationAvatar conversation={conversation} selfId={self.id} size="xl" />
+            {isOwner && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đổi ảnh nhóm"
+                disabled={avatarBusy}
+                onPress={() => setAvatarPickerOpen((open) => !open)}
+                style={({ pressed }) => [styles.cameraBadge, pressed && styles.pressed]}
+              >
+                <Camera size={16} color={colors.onLime} />
+              </Pressable>
+            )}
+          </View>
+          {isOwner && avatarPickerOpen && (
+            <View style={styles.avatarMenu}>
+              <Button
+                label="Chụp ảnh"
+                variant="secondary"
+                disabled={avatarBusy}
+                onPress={() => void handlePickGroupAvatar('camera')}
+              />
+              <Button
+                label="Chọn từ thư viện"
+                variant="secondary"
+                disabled={avatarBusy}
+                onPress={() => void handlePickGroupAvatar('library')}
+              />
+              {conversation.avatarUrl && (
+                <Button
+                  label="Xoá ảnh nhóm"
+                  variant="ghost"
+                  disabled={avatarBusy}
+                  onPress={() => void handleDeleteGroupAvatar()}
+                />
+              )}
+            </View>
+          )}
           <Text style={styles.name}>{conversation.title}</Text>
           <Text style={styles.meta}>
             {isGroup
@@ -167,10 +293,25 @@ export function ConversationInfoScreen() {
                 ? 'Đang hoạt động'
                 : 'Không hoạt động'}
           </Text>
+          {isOwner && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Đổi tên nhóm"
+              onPress={openRename}
+              style={({ pressed }) => [styles.renameButton, pressed && styles.pressed]}
+            >
+              <Pencil size={14} color={colors.lime} />
+              <Text style={styles.renameLabel}>Đổi tên nhóm</Text>
+            </Pressable>
+          )}
         </View>
 
         <View style={styles.quickActions}>
-          <QuickAction icon={Phone} label="Gọi nhóm" onPress={() => void handleCall('voice')} />
+          <QuickAction
+            icon={Phone}
+            label={isGroup ? 'Gọi nhóm' : 'Gọi thoại'}
+            onPress={() => void handleCall('voice')}
+          />
           <QuickAction icon={Video} label="Video" onPress={() => void handleCall('video')} />
           <QuickAction
             icon={Search}
@@ -182,7 +323,9 @@ export function ConversationInfoScreen() {
               })
             }
           />
-          <QuickAction icon={UserPlus} label="Thêm người" onPress={() => setInviteVisible(true)} />
+          {canAddMembers && (
+            <QuickAction icon={UserPlus} label="Thêm người" onPress={() => setInviteVisible(true)} />
+          )}
         </View>
 
         <Card style={styles.section}>
@@ -214,10 +357,20 @@ export function ConversationInfoScreen() {
               <Text numberOfLines={1} style={styles.memberName}>
                 {member.id === self.id ? 'Bạn' : member.displayName}
               </Text>
-              {conversation.adminIds?.includes(member.id) && <Chip label="Quản trị" />}
+              {conversation.adminIds?.includes(member.id) && <Chip label="Trưởng nhóm" />}
+              {isOwner && member.id !== self.id && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Xoá ${member.displayName} khỏi nhóm`}
+                  onPress={() => setPendingAction({ type: 'remove-member', member })}
+                  style={({ pressed }) => [styles.memberAction, pressed && styles.pressed]}
+                >
+                  <UserMinus size={18} color={colors.coralSoft} />
+                </Pressable>
+              )}
             </View>
           ))}
-          {isAdmin && (
+          {canAddMembers && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Thêm thành viên"
@@ -246,7 +399,7 @@ export function ConversationInfoScreen() {
           </View>
           <Pressable
             accessibilityRole="button"
-            onPress={() => setPendingAction('leave')}
+            onPress={() => setPendingAction({ type: 'leave' })}
             style={({ pressed }) => [styles.leaveRow, pressed && styles.pressed]}
           >
             <Trash2 size={18} color={colors.coralSoft} />
@@ -254,6 +407,16 @@ export function ConversationInfoScreen() {
               {isGroup ? 'Rời khỏi nhóm' : 'Xoá cuộc trò chuyện'}
             </Text>
           </Pressable>
+          {isOwner && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setPendingAction({ type: 'delete-group' })}
+              style={({ pressed }) => [styles.leaveRow, pressed && styles.pressed]}
+            >
+              <Trash2 size={18} color={colors.coralSoft} />
+              <Text style={styles.leaveLabel}>Giải tán nhóm</Text>
+            </Pressable>
+          )}
         </Card>
 
         {!isGroup && peer && (
@@ -261,7 +424,7 @@ export function ConversationInfoScreen() {
             label="Chặn người dùng"
             variant="secondary"
             icon={<UserRoundX size={18} color={colors.text} />}
-            onPress={() => setPendingAction('block')}
+            onPress={() => setPendingAction({ type: 'block' })}
           />
         )}
         {actionError && (
@@ -284,25 +447,99 @@ export function ConversationInfoScreen() {
         }}
       />
 
+      <Modal
+        visible={renameVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRenameVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Card style={styles.renameCard}>
+            <View style={styles.renameHeader}>
+              <Text style={styles.renameTitle}>Đổi tên nhóm</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đóng"
+                onPress={() => setRenameVisible(false)}
+              >
+                <X size={18} color={colors.text} />
+              </Pressable>
+            </View>
+            <TextField
+              label="Tên nhóm"
+              placeholder="Tên nhóm"
+              value={renameValue}
+              onChangeText={(value) => {
+                setRenameValue(value);
+                setRenameError(null);
+              }}
+              maxLength={100}
+              error={renameError ?? undefined}
+              autoFocus
+            />
+            <View style={styles.renameActions}>
+              <Button
+                label="Lưu"
+                loading={submitting}
+                disabled={submitting || !renameValue.trim()}
+                onPress={() => void handleRename()}
+              />
+              <Button
+                label="Huỷ"
+                variant="secondary"
+                disabled={submitting}
+                onPress={() => setRenameVisible(false)}
+              />
+            </View>
+          </Card>
+        </View>
+      </Modal>
+
       <ConfirmSheet
         visible={pendingAction !== null}
         title={
-          pendingAction === 'block'
+          pendingAction?.type === 'block'
             ? `Chặn ${peer?.displayName}?`
-            : isGroup
-              ? 'Rời khỏi nhóm?'
-              : 'Xoá cuộc trò chuyện?'
+            : pendingAction?.type === 'delete-group'
+              ? 'Giải tán nhóm?'
+              : pendingAction?.type === 'remove-member'
+                ? `Xoá ${pendingAction.member.displayName} khỏi nhóm?`
+                : isGroup
+                  ? 'Rời khỏi nhóm?'
+                  : 'Xoá cuộc trò chuyện?'
         }
         description={
-          pendingAction === 'block'
+          pendingAction?.type === 'block'
             ? 'Người này sẽ không thể nhắn tin hay gọi cho bạn, và cuộc trò chuyện sẽ bị xoá khỏi danh sách.'
-            : isGroup
-              ? 'Bạn sẽ không nhận được tin nhắn mới từ nhóm này nữa.'
-              : 'Cuộc trò chuyện sẽ bị xoá khỏi danh sách của bạn.'
+            : pendingAction?.type === 'delete-group'
+              ? 'Nhóm và toàn bộ tin nhắn sẽ bị xoá với tất cả thành viên. Thao tác này không thể hoàn tác.'
+              : pendingAction?.type === 'remove-member'
+                ? `${pendingAction.member.displayName} sẽ không còn truy cập được nhóm này nữa.`
+                : isGroup
+                  ? 'Bạn sẽ không nhận được tin nhắn mới từ nhóm này nữa.'
+                  : 'Cuộc trò chuyện sẽ bị xoá khỏi danh sách của bạn.'
         }
-        confirmLabel={pendingAction === 'block' ? 'Chặn' : isGroup ? 'Rời nhóm' : 'Xoá'}
+        confirmLabel={
+          pendingAction?.type === 'block'
+            ? 'Chặn'
+            : pendingAction?.type === 'delete-group'
+              ? 'Giải tán'
+              : pendingAction?.type === 'remove-member'
+                ? 'Xoá thành viên'
+                : isGroup
+                  ? 'Rời nhóm'
+                  : 'Xoá'
+        }
         onCancel={() => setPendingAction(null)}
-        onConfirm={() => void (pendingAction === 'block' ? handleBlock() : handleLeave())}
+        onConfirm={() =>
+          void (pendingAction?.type === 'block'
+            ? handleBlock()
+            : pendingAction?.type === 'delete-group'
+              ? handleDeleteGroup()
+              : pendingAction?.type === 'remove-member'
+                ? handleRemoveMember(pendingAction.member)
+                : handleLeave())
+        }
       />
     </View>
   );
@@ -363,11 +600,37 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
   },
   identity: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
+  avatarWrap: { position: 'relative' },
+  cameraBadge: {
+    position: 'absolute',
+    right: -4,
+    bottom: -4,
+    width: 34,
+    height: 34,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.lime,
+    borderWidth: 4,
+    borderColor: colors.bg,
+  },
+  avatarMenu: { alignSelf: 'stretch', gap: spacing.sm },
   name: { ...typography.title, color: colors.text, textAlign: 'center' },
   meta: { ...typography.bodySmall, color: colors.lime, textAlign: 'center' },
-  quickActions: { flexDirection: 'row', gap: spacing.sm },
+  renameButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+  },
+  renameLabel: { ...typography.caption, color: colors.lime },
+  quickActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   quickAction: {
     flex: 1,
+    minWidth: '20%',
     minHeight: 68,
     alignItems: 'center',
     justifyContent: 'center',
@@ -383,12 +646,6 @@ const styles = StyleSheet.create({
   sectionLink: { ...typography.caption, color: colors.lime },
   mediaRow: { flexDirection: 'row', gap: spacing.sm },
   media: { flex: 1, aspectRatio: 1, borderRadius: radius.md },
-  mediaMore: {
-    backgroundColor: colors.surface2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mediaMoreLabel: { ...typography.bodyStrong, color: colors.textSoft },
   member: {
     minHeight: 48,
     flexDirection: 'row',
@@ -396,6 +653,12 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   memberName: { ...typography.body, flex: 1, color: colors.text },
+  memberAction: {
+    width: touchTarget,
+    height: touchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   addIcon: {
     width: 36,
     height: 36,
@@ -420,4 +683,15 @@ const styles = StyleSheet.create({
   },
   leaveLabel: { ...typography.bodyStrong, color: colors.coralSoft },
   error: { ...typography.bodySmall, color: colors.coralSoft },
+  modalBackdrop: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xxl,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+  },
+  renameCard: { width: '100%', maxWidth: 360, gap: spacing.md },
+  renameHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  renameTitle: { ...typography.heading, color: colors.text },
+  renameActions: { gap: spacing.sm, marginTop: spacing.xs },
 });

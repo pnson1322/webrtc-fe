@@ -46,6 +46,8 @@ export interface Conversation {
   id: string;
   /** Set for group chats: the backend group id. */
   groupId?: string;
+  /** Group avatar URL from the backend, when set. */
+  avatarUrl?: string;
   type: 'direct' | 'group';
   title: string;
   members: User[];

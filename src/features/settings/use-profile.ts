@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { useAuth } from '@/features/auth/auth-provider';
+import { avatarApi } from '@/services/avatar-api';
 import type { ProfileDraft } from '@/services/auth-contract';
 import type { User } from '@/types';
 
@@ -39,6 +40,31 @@ export function useProfile() {
           [user.id]: { bio: draft.bio, ...(!isApiMode && { avatarUrl: nextAvatar }) },
         },
       }));
+    },
+    /** PUT /api/users/me/avatar — uploads and returns the new server URL. */
+    async uploadAvatar(picked: Parameters<typeof avatarApi.setMyAvatar>[0]) {
+      const result = await avatarApi.setMyAvatar(picked);
+      if (user) {
+        useLocalProfiles.setState(({ profiles }) => ({
+          profiles: {
+            ...profiles,
+            [user.id]: { ...profiles[user.id], avatarUrl: undefined },
+          },
+        }));
+      }
+      return result.avatarUrl;
+    },
+    /** DELETE /api/users/me/avatar */
+    async removeAvatar() {
+      await avatarApi.deleteMyAvatar();
+      if (user) {
+        useLocalProfiles.setState(({ profiles }) => ({
+          profiles: {
+            ...profiles,
+            [user.id]: { ...profiles[user.id], avatarUrl: undefined },
+          },
+        }));
+      }
     },
   };
 }

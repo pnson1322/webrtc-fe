@@ -250,9 +250,15 @@ export const apiAuthService: AuthService = {
         return saveSession({ ...current, hasProfile: true });
       });
     }
-    const { displayName, username } = profile;
+    const { displayName, username, phone } = profile;
     const { access, data } = await withApiAccess(
-      (token) => authApi.updateProfile(token, { displayName, username }),
+      (token) =>
+        authApi.updateProfile(token, {
+          displayName,
+          username,
+          // undefined keeps the current phone; null clears it on the backend.
+          ...(phone !== undefined ? { phone } : {}),
+        }),
       expected,
     );
     return saveProfile(access, data, true);

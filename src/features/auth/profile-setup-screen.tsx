@@ -15,26 +15,42 @@ import { useAuthAction } from './use-auth-action';
 const camera = require('@/assets/auth/profile-camera.svg');
 
 export function ProfileSetupScreen() {
-  const { user, completeProfile } = useAuth();
-  const { saveProfile: save } = useProfile();
+  const { user, completeProfile, isApiMode } = useAuth();
+  const { saveProfile: save, uploadAvatar, removeAvatar } = useProfile();
   const action = useAuthAction();
   const picture = useAuthAction();
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [username, setUsername] = useState(user?.username ?? '');
   const [bio, setBio] = useState(user?.bio ?? '');
   const [preview, setPreview] = useState<string>();
+  const [remoteAvatarUrl, setRemoteAvatarUrl] = useState<string | undefined>(user?.avatarUrl);
   const [showPicker, setShowPicker] = useState(false);
   const normalizedUsername = username.trim().replace(/^@/, '').toLowerCase();
   const validUsername = /^[a-z][a-z0-9_.]{2,29}$/.test(normalizedUsername);
   const busy = action.busy || picture.busy;
+  const avatarUrl = preview ?? remoteAvatarUrl;
 
   function pickImage(source: 'camera' | 'library') {
     void picture.run(async () => {
-      const image = await pickAvatar(source);
-      if (image) {
-        setPreview(image);
-        setShowPicker(false);
+      const picked = await pickAvatar(source);
+      if (!picked) return;
+      if (isApiMode && user) {
+        const url = await uploadAvatar(picked);
+        setRemoteAvatarUrl(url);
+        setPreview(undefined);
+      } else {
+        setPreview(picked.uri);
       }
+      setShowPicker(false);
+    });
+  }
+
+  function clearAvatar() {
+    void picture.run(async () => {
+      if (isApiMode && user) await removeAvatar();
+      setRemoteAvatarUrl(undefined);
+      setPreview(undefined);
+      setShowPicker(false);
     });
   }
 
@@ -45,7 +61,7 @@ export function ProfileSetupScreen() {
         displayName: displayName.trim(),
         username: normalizedUsername,
         bio: bio.trim(),
-        avatarUrl: preview,
+        avatarUrl: isApiMode ? undefined : preview,
       }),
     );
   }
@@ -66,8 +82,8 @@ export function ProfileSetupScreen() {
         style={styles.photoCard}
       >
         <View style={styles.avatar}>
-          {preview ? (
-            <Image source={preview} style={styles.preview} />
+          {avatarUrl ? (
+            <Image source={avatarUrl} style={styles.preview} />
           ) : (
             <Avatar
               name={displayName || user?.displayName || 'Nguyễn Văn A'}
@@ -98,10 +114,12 @@ export function ProfileSetupScreen() {
             disabled={busy}
             onPress={() => pickImage('library')}
           />
+          {avatarUrl && (
+            <Button label="Xóa ảnh" variant="ghost" disabled={busy} onPress={clearAvatar} />
+          )}
         </View>
       )}
-      {preview && <Text style={styles.hint}>Ảnh đã chọn</Text>}
-      <AuthError message={picture.error} />
+      {picture.error && <AuthError message={picture.error} />}
       <View style={styles.fields}>
         <AuthTextField
           label="Họ và tên"

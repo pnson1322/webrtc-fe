@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/ui';
@@ -24,7 +25,7 @@ function peerOf(conversation: Conversation, selfId: string): User | undefined {
 
 /**
  * Direct conversations use the round avatar with the online dot, groups use the
- * rounded square from the design.
+ * rounded square from the design and show the group avatar when one is set.
  */
 export function ConversationAvatar({
   conversation,
@@ -48,9 +49,17 @@ export function ConversationAvatar({
       accessibilityLabel={conversation.title}
       style={[styles.group, { width: side, height: side }]}
     >
-      <Text numberOfLines={1} style={[styles.groupLabel, size === 'xl' && styles.groupLabelLarge]}>
-        {initials(conversation.title)}
-      </Text>
+      {conversation.avatarUrl ? (
+        <Image
+          source={{ uri: conversation.avatarUrl }}
+          style={[styles.image, { width: side, height: side }]}
+          contentFit="cover"
+        />
+      ) : (
+        <Text numberOfLines={1} style={[styles.groupLabel, size === 'xl' && styles.groupLabelLarge]}>
+          {initials(conversation.title)}
+        </Text>
+      )}
     </View>
   );
 }
@@ -61,7 +70,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.lime,
+    overflow: 'hidden',
   },
+  image: { borderRadius: radius.md },
   groupLabel: {
     fontFamily: fontFamily.extraBold,
     fontSize: 16,

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Avatar, EmptyState } from '@/components/ui';
-import { currentUser } from '@/mocks';
+import { useAuth } from '@/features/auth/auth-provider';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme';
 
 import { formatClockTime, formatMessageDay } from './format';
@@ -14,6 +14,7 @@ import { useChatStore } from './use-chat-store';
 
 export function ChatSearchScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { user } = useAuth();
   const [query, setQuery] = useState('');
   const messages = useChatStore((state) => state.messages[id]);
   const loadMessages = useChatStore((state) => state.loadMessages);
@@ -37,7 +38,7 @@ export function ChatSearchScreen() {
   }, [messages, query]);
 
   function senderName(senderId: string) {
-    if (senderId === currentUser.id) return 'Bạn';
+    if (user && senderId === user.id) return 'Bạn';
     return (
       conversation?.members.find(({ id: memberId }) => memberId === senderId)?.displayName ?? ''
     );
