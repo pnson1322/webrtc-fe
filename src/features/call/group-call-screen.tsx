@@ -29,8 +29,8 @@ const GroupCallHeader = memo(function GroupCallHeader({
   const isConnectingGroup = useCallStore((s) => s.isConnectingGroup);
 
   const subtitle = isConnectingGroup
-    ? 'Đang kết nối phòng họp…'
-    : `${formatCallDuration(durationSec)} · ${Math.max(1, participantCount)} người · SFU`;
+    ? 'Đang kết nối cuộc gọi nhóm…'
+    : `${formatCallDuration(durationSec)} · ${Math.max(1, participantCount)} người`;
 
   return (
     <View style={styles.headerWrap}>

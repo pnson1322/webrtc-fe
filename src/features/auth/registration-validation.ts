@@ -1,4 +1,5 @@
 import { ApiError } from '@/services/api-client';
+import { toUserFriendlyError } from '@/services/user-friendly-error';
 
 import type { ContactMethod } from './auth-form';
 
@@ -68,24 +69,17 @@ export function getRegistrationApiErrors(failure: ApiError): RegistrationErrors 
     return { form: 'Email, tên người dùng hoặc số điện thoại đã được đăng ký.' };
   }
 
-  if (failure.status !== 400) return { form: failure.message };
+  if (failure.status !== 400) return { form: toUserFriendlyError(failure) };
 
   const errors: RegistrationErrors = {};
-  const otherDetails: string[] = [];
   for (const detail of failure.details) {
     const field = detail.split(/\s+/, 1)[0];
     if (Object.hasOwn(invalid, field)) {
       errors[field as ServerField] = invalid[field as ServerField];
-    } else {
-      otherDetails.push(detail);
     }
   }
-  if (otherDetails.length) errors.form = otherDetails.join('\n');
   if (!Object.keys(errors).length) {
-    errors.form =
-      failure.message === 'Validation failed'
-        ? 'Thông tin đăng ký chưa hợp lệ. Hãy kiểm tra lại các trường rồi thử lại.'
-        : failure.message;
+    errors.form = 'Thông tin đăng ký chưa hợp lệ. Hãy kiểm tra lại các trường rồi thử lại.';
   }
   return errors;
 }

@@ -265,14 +265,7 @@ export function ConversationScreen() {
       )}
 
       <View style={{ paddingBottom: Math.max(insets.bottom, spacing.md) }}>
-        <ChatComposer
-          onSend={handleSend}
-          mediaDisabledReason={
-            chatService.isMock
-              ? undefined
-              : 'Máy chủ chưa hỗ trợ gửi ảnh và tin nhắn thoại. Hiện chỉ gửi được tin nhắn văn bản.'
-          }
-        />
+        <ChatComposer onSend={handleSend} hideMediaControls={!chatService.isMock} />
       </View>
     </KeyboardAvoidingView>
   );

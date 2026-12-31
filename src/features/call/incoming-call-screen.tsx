@@ -160,7 +160,9 @@ export function IncomingCallScreen() {
       : 'Cuộc gọi thoại đến';
   const subtitle = isGroup
     ? `${peer.displayName} đang gọi trong nhóm`
-    : `WebRTC · ${kind === 'video' ? 'Video HD' : 'Âm thanh HD'}`;
+    : kind === 'video'
+      ? 'Cuộc gọi video'
+      : 'Cuộc gọi thoại';
 
   return (
     <View

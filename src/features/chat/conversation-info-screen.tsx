@@ -21,7 +21,9 @@ import { InviteParticipantSheet } from '@/features/call/components/InvitePartici
 import { useCallStore } from '@/features/call/store/call-store';
 import { currentUser } from '@/mocks';
 import { pickAvatar } from '@/features/settings/pick-avatar';
+import { chatService } from '@/services/chat';
 import { contactService } from '@/services/contact';
+import { toUserFriendlyAvatarError, toUserFriendlyError } from '@/services/user-friendly-error';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme';
 import type { User } from '@/types';
 
@@ -122,7 +124,7 @@ export function ConversationInfoScreen() {
       const updated = await setGroupAvatar(conversation.id, picked);
       if (!updated) setActionError('Không cập nhật được ảnh nhóm. Hãy thử lại.');
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không cập nhật được ảnh nhóm.');
+      setActionError(toUserFriendlyAvatarError(error, 'Không cập nhật được ảnh nhóm.'));
     } finally {
       setAvatarBusy(false);
     }
@@ -146,7 +148,7 @@ export function ConversationInfoScreen() {
       await leaveConversation(conversation.id);
       router.replace('/chats');
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không rời hội thoại được.');
+      setActionError(toUserFriendlyError(error, 'Không rời hội thoại được.'));
     }
   }
 
@@ -177,7 +179,7 @@ export function ConversationInfoScreen() {
       removeConversation(conversation!.id);
       router.replace('/chats');
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không chặn được người dùng này.');
+      setActionError(toUserFriendlyError(error, 'Không chặn được người dùng này.'));
     }
   }
 
@@ -397,16 +399,18 @@ export function ConversationInfoScreen() {
               onValueChange={(value) => void setMuted(conversation.id, value)}
             />
           </View>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setPendingAction({ type: 'leave' })}
-            style={({ pressed }) => [styles.leaveRow, pressed && styles.pressed]}
-          >
-            <Trash2 size={18} color={colors.coralSoft} />
-            <Text style={styles.leaveLabel}>
-              {isGroup ? 'Rời khỏi nhóm' : 'Xoá cuộc trò chuyện'}
-            </Text>
-          </Pressable>
+          {(isGroup || chatService.isMock) && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setPendingAction({ type: 'leave' })}
+              style={({ pressed }) => [styles.leaveRow, pressed && styles.pressed]}
+            >
+              <Trash2 size={18} color={colors.coralSoft} />
+              <Text style={styles.leaveLabel}>
+                {isGroup ? 'Rời khỏi nhóm' : 'Xoá cuộc trò chuyện'}
+              </Text>
+            </Pressable>
+          )}
           {isOwner && (
             <Pressable
               accessibilityRole="button"

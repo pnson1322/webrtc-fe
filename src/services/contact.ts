@@ -178,7 +178,7 @@ const apiContacts = {
       mockUsers.find(({ id }) => id === userId) ??
       ({
         id: userId,
-        username: userId,
+        username: '',
         displayName: 'Người dùng',
         avatarColor: getAvatarColor(userId),
         isOnline: false,
@@ -204,7 +204,7 @@ const apiContacts = {
       id: requestId,
       from: {
         id: requestId,
-        username: requestId,
+        username: '',
         displayName: 'Người dùng',
         avatarColor: getAvatarColor(requestId),
         isOnline: false,

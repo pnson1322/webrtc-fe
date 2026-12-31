@@ -95,7 +95,7 @@ export function VoiceCallScreen() {
           onMinimize={handleMinimizeToChat}
           rightSlot={
             <SignalQualityPill
-              label={`${metrics.qualityLabel} · ${metrics.transport.toUpperCase()}`}
+              label={metrics.qualityLabel}
               tone={metrics.packetLossPct > 8 ? 'weak' : 'good'}
             />
           }

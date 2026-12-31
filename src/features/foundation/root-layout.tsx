@@ -84,7 +84,9 @@ function AppStack() {
           <Stack.Screen name="settings/blocked" options={{ title: 'Người đã chặn' }} />
           <Stack.Screen name="call" options={{ presentation: 'fullScreenModal' }} />
         </Stack.Protected>
-        <Stack.Screen name="dev/components" options={{ title: 'Component dùng chung' }} />
+        {__DEV__ ? (
+          <Stack.Screen name="dev/components" options={{ title: 'Component dùng chung' }} />
+        ) : null}
       </Stack>
       <CallSessionBridge />
     </ThemeProvider>

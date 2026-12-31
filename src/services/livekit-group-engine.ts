@@ -111,7 +111,7 @@ function buildParticipantSnapshot(
 
   return {
     identity: participant.identity,
-    name: participant.name || participant.identity,
+    name: participant.name || (isSelf ? 'Bạn' : 'Thành viên'),
     isSelf,
     isSpeaking: speakingIds.has(participant.identity) || participant.isSpeaking,
     micEnabled,

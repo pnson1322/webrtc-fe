@@ -147,7 +147,9 @@ class ChatSocketClient {
   private waitForConnection(timeoutMs = CONNECT_TIMEOUT_MS): Promise<void> {
     const socket = this.socket;
     if (!socket)
-      return Promise.reject(new ChatSocketError('not_connected', 'Socket chưa sẵn sàng.'));
+      return Promise.reject(
+        new ChatSocketError('not_connected', getChatSocketErrorMessage('not_connected')),
+      );
     if (socket.connected) return Promise.resolve();
 
     return new Promise((resolve, reject) => {
@@ -195,11 +197,7 @@ class ChatSocketClient {
       }
       if (!response.ok) {
         const code = response.error?.code ?? 'internal_error';
-        throw new ChatSocketError(
-          code,
-          response.error?.message || getChatSocketErrorMessage(code),
-          response.error?.details,
-        );
+        throw new ChatSocketError(code, getChatSocketErrorMessage(code), response.error?.details);
       }
       return response.data;
     } catch (error) {

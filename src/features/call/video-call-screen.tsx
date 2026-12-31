@@ -36,7 +36,7 @@ const VideoCallHeader = memo(function VideoCallHeader({
         buttonSurface="glass"
         infoSurface="glass"
         title={title}
-        subtitle={`${formatCallDuration(durationSec)} · ${metrics.resolution} · ${metrics.transport.toUpperCase()}`}
+        subtitle={formatCallDuration(durationSec)}
         onMinimize={onMinimize}
         rightSlot={
           <SignalQualityPill

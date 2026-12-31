@@ -135,7 +135,7 @@ export function InboxScreen() {
       <EmptyState
         icon={MessageCircle}
         title="Chưa có cuộc trò chuyện nào"
-        description="Kết bạn rồi bắt đầu nhắn tin, gọi thoại hoặc gọi video — tất cả đều được mã hoá đầu cuối."
+        description="Kết bạn rồi bắt đầu nhắn tin, gọi thoại hoặc gọi video cùng nhau."
         action={
           <View style={styles.emptyActions}>
             <Button

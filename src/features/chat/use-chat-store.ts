@@ -4,6 +4,7 @@ import { mockChatFriends } from '@/mocks/chat-data';
 import type { PickedAvatar } from '@/features/settings/pick-avatar';
 import { chatService, type SendMessageInput } from '@/services/chat';
 import { contactService } from '@/services/contact';
+import { toUserFriendlyError } from '@/services/user-friendly-error';
 import type { Conversation, Message, User } from '@/types';
 
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -53,7 +54,7 @@ interface ChatState {
 }
 
 function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Đã có lỗi xảy ra. Hãy thử lại.';
+  return toUserFriendlyError(error, 'Đã có lỗi xảy ra. Hãy thử lại.');
 }
 
 /**
@@ -298,14 +299,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         };
       });
       return saved;
-    } catch (error) {
+    } catch {
       set((state) => ({
         messages: {
           ...state.messages,
           [conversationId]: (state.messages[conversationId] ?? []).map((message) =>
-            message.id === optimistic.id
-              ? { ...message, status: 'failed', text: errorMessage(error) }
-              : message,
+            message.id === optimistic.id ? { ...message, status: 'failed' } : message,
           ),
         },
       }));

@@ -32,9 +32,6 @@ export function ReconnectingCallScreen() {
   const isGroup = useCallStore((s) => s.isGroup);
   const conversationId = useCallStore((s) => s.conversationId);
   const durationSec = useCallStore((s) => s.durationSec);
-  const metrics = useCallStore((s) => s.metrics);
-  const reconnectAttempt = useCallStore((s) => s.reconnectAttempt);
-  const maxReconnectAttempts = useCallStore((s) => s.maxReconnectAttempts);
   const micEnabled = useCallStore((s) => s.micEnabled);
   const cameraEnabled = useCallStore((s) => s.cameraEnabled);
   const speakerOn = useCallStore((s) => s.speakerOn);
@@ -71,9 +68,6 @@ export function ReconnectingCallScreen() {
     await endCurrentCall();
     router.replace('/call/ended');
   }
-
-  const progressPct = Math.min(100, Math.round((reconnectAttempt / maxReconnectAttempts) * 100));
-  const hasRealNetworkMetrics = metrics.packetLossPct > 0 || metrics.latencyMs > 0;
 
   return (
     <View
@@ -123,24 +117,6 @@ export function ReconnectingCallScreen() {
           <Text style={styles.cardDesc}>
             Mạng đang không ổn định. Cuộc gọi sẽ tự nối lại khi có kết nối — bạn không cần làm gì.
           </Text>
-
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
-          </View>
-
-          <View style={styles.metricsRow}>
-            {hasRealNetworkMetrics ? (
-              <>
-                <Text style={styles.metricItem}>Mất gói {metrics.packetLossPct}%</Text>
-                <Text style={styles.metricItem}>Độ trễ {metrics.latencyMs} ms</Text>
-              </>
-            ) : (
-              <Text style={styles.metricItem}>Đang dò lại đường truyền…</Text>
-            )}
-            <Text style={styles.metricItem}>
-              Lần thử {reconnectAttempt}/{maxReconnectAttempts}
-            </Text>
-          </View>
         </Card>
       </View>
 
@@ -244,32 +220,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     color: colors.textMuted,
     textAlign: 'center',
-  },
-  progressTrack: {
-    width: '100%',
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.border,
-    overflow: 'hidden',
-    marginTop: 2,
-  },
-  progressFill: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.lime,
-  },
-  metricsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 14,
-    marginTop: 2,
-  },
-  metricItem: {
-    fontSize: 12,
-    fontFamily: fontFamily.regular,
-    color: colors.textMuted,
   },
   switchWrap: {
     alignItems: 'center',

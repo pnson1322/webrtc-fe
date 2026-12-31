@@ -691,7 +691,7 @@ class WebRtcEngine {
           return {
             ok: false,
             reason: 'permission-denied',
-            message: 'Browser denied microphone or camera permission.',
+            message: 'Trình duyệt đang chặn quyền Micro hoặc Camera. Hãy cho phép rồi thử lại.',
           };
         }
         this.ensureStatsLoop();

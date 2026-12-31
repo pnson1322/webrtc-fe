@@ -4,6 +4,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { useAuth } from '@/features/auth/auth-provider';
 import { avatarApi } from '@/services/avatar-api';
+import { toUserFriendlyAvatarError } from '@/services/user-friendly-error';
 import type { ProfileDraft } from '@/services/auth-contract';
 import type { User } from '@/types';
 
@@ -43,7 +44,12 @@ export function useProfile() {
     },
     /** PUT /api/users/me/avatar — uploads and returns the new server URL. */
     async uploadAvatar(picked: Parameters<typeof avatarApi.setMyAvatar>[0]) {
-      const result = await avatarApi.setMyAvatar(picked);
+      let result;
+      try {
+        result = await avatarApi.setMyAvatar(picked);
+      } catch (error) {
+        throw new Error(toUserFriendlyAvatarError(error));
+      }
       if (user) {
         useLocalProfiles.setState(({ profiles }) => ({
           profiles: {
@@ -56,7 +62,13 @@ export function useProfile() {
     },
     /** DELETE /api/users/me/avatar */
     async removeAvatar() {
-      await avatarApi.deleteMyAvatar();
+      try {
+        await avatarApi.deleteMyAvatar();
+      } catch (error) {
+        throw new Error(
+          toUserFriendlyAvatarError(error, 'Chưa xoá được ảnh đại diện. Vui lòng thử lại.'),
+        );
+      }
       if (user) {
         useLocalProfiles.setState(({ profiles }) => ({
           profiles: {

@@ -441,8 +441,7 @@ class CallsSocketClient {
 
       if (!response.ok) {
         const code = response.error?.code ?? 'internal_error';
-        const message = response.error?.message || getCallSocketErrorMessage(code);
-        throw new CallSocketError(code, message, response.error?.details);
+        throw new CallSocketError(code, getCallSocketErrorMessage(code), response.error?.details);
       }
 
       return response.data;

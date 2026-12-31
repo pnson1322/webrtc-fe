@@ -23,6 +23,8 @@ interface ChatComposerProps {
   onSend: (payload: ComposerSend) => Promise<void>;
   onAttachPress?: () => void;
   isSending?: boolean;
+  /** Hides image/voice controls when only text messages are supported. */
+  hideMediaControls?: boolean;
   /**
    * Set when the backend cannot store this kind of message. The control stays
    * visible but explains itself instead of pretending the message was sent.
@@ -34,6 +36,7 @@ export function ChatComposer({
   onSend,
   onAttachPress,
   isSending,
+  hideMediaControls = false,
   mediaDisabledReason,
 }: ChatComposerProps) {
   const [draft, setDraft] = useState('');
@@ -122,14 +125,16 @@ export function ChatComposer({
         </Text>
       )}
       <View style={styles.bar}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Đính kèm"
-          onPress={onAttachPress ?? (() => void handlePickImage())}
-          style={styles.round}
-        >
-          <Plus size={22} color={colors.text} />
-        </Pressable>
+        {!hideMediaControls && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Đính kèm"
+            onPress={onAttachPress ?? (() => void handlePickImage())}
+            style={styles.round}
+          >
+            <Plus size={22} color={colors.text} />
+          </Pressable>
+        )}
         <View style={styles.input}>
           <TextInput
             accessibilityLabel="Nhập tin nhắn"
@@ -143,25 +148,38 @@ export function ChatComposer({
             submitBehavior="submit"
             style={styles.textInput}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Gửi ảnh"
-            onPress={() => void handlePickImage()}
-            hitSlop={8}
-          >
-            <Image size={20} color={colors.textMuted} />
-          </Pressable>
+          {!hideMediaControls && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Gửi ảnh"
+              onPress={() => void handlePickImage()}
+              hitSlop={8}
+            >
+              <Image size={20} color={colors.textMuted} />
+            </Pressable>
+          )}
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={canSendText ? 'Gửi tin nhắn' : 'Ghi tin nhắn thoại'}
-          accessibilityState={{ disabled: isSending }}
-          disabled={isSending}
-          onPress={() => void (canSendText ? handleSendText() : handleMic())}
-          style={[styles.round, styles.send]}
+          accessibilityLabel={
+            canSendText || hideMediaControls ? 'Gửi tin nhắn' : 'Ghi tin nhắn thoại'
+          }
+          accessibilityState={{ disabled: isSending || (hideMediaControls && !canSendText) }}
+          disabled={isSending || (hideMediaControls && !canSendText)}
+          onPress={() =>
+            void (canSendText ? handleSendText() : hideMediaControls ? undefined : handleMic())
+          }
+          style={[
+            styles.round,
+            styles.send,
+            hideMediaControls && !canSendText && styles.sendDisabled,
+          ]}
         >
-          {canSendText ? (
-            <Send size={18} color={colors.onLime} />
+          {canSendText || hideMediaControls ? (
+            <Send
+              size={18}
+              color={hideMediaControls && !canSendText ? colors.textMuted : colors.onLime}
+            />
           ) : (
             <Mic size={20} color={colors.onLime} />
           )}
@@ -190,6 +208,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   send: { backgroundColor: colors.lime },
+  sendDisabled: { backgroundColor: colors.surface },
   input: {
     flex: 1,
     minHeight: touchTarget,

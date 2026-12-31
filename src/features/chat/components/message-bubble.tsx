@@ -5,7 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { colors, radius, spacing, typography } from '@/theme';
 import type { Message } from '@/types';
 
-import { formatClockTime } from '../format';
+import { formatClockTime, formatDuration } from '../format';
 import { VoiceBubble } from './voice-bubble';
 
 interface MessageBubbleProps {
@@ -24,7 +24,7 @@ function CallLogBubble({ message }: { message: Message }) {
         <Text style={styles.callTitle}>{message.text ?? 'Cuộc gọi'}</Text>
         <Text style={styles.callMeta}>
           {formatClockTime(message.createdAt)}
-          {message.durationSec ? ` · ${message.durationSec / 60} phút` : ''}
+          {message.durationSec ? ` · ${formatDuration(message.durationSec)}` : ''}
         </Text>
       </View>
       <View style={styles.callAgain}>

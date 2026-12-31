@@ -1,5 +1,4 @@
 import { router } from 'expo-router';
-import Lock from 'lucide-react-native/icons/lock';
 import Mic from 'lucide-react-native/icons/mic';
 import MicOff from 'lucide-react-native/icons/mic-off';
 import PhoneOff from 'lucide-react-native/icons/phone-off';
@@ -21,7 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { isRealCallBackendActive } from '@/services/call';
 import { callRingtoneService } from '@/services/call-ringtone';
-import { colors, fontFamily, radius } from '@/theme';
+import { colors, fontFamily } from '@/theme';
 
 import {
   CallActionButton,
@@ -160,11 +159,6 @@ export function OutgoingCallScreen() {
         },
       ]}
     >
-      <View style={styles.e2ePill}>
-        <Lock size={13} color={colors.textMuted} />
-        <Text style={styles.e2eText}>Mã hoá đầu cuối</Text>
-      </View>
-
       <View style={styles.gap64} />
 
       <CallAvatarRings
@@ -262,20 +256,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
     alignItems: 'center',
     paddingHorizontal: 28,
-  },
-  e2ePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-  },
-  e2eText: {
-    fontSize: 12,
-    fontFamily: fontFamily.semibold,
-    color: colors.textMuted,
   },
   gap64: { height: 48 },
   gap24: { height: 24 },

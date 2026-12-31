@@ -80,7 +80,7 @@ function mapLiveKitSnapshotsToParticipants(
   return snapshots.map((item, index) => ({
     user: {
       id: item.identity,
-      username: item.identity,
+      username: '',
       displayName: item.name,
       avatarColor: item.isSelf ? colors.lime : colors.sky,
       isOnline: true,

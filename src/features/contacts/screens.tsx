@@ -33,11 +33,12 @@ import {
   type ContactSearchResult,
   type FriendRelationship,
 } from '@/services/contact';
+import { toUserFriendlyError } from '@/services/user-friendly-error';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme';
 import type { FriendRequest, User } from '@/types';
 
 function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Đã có lỗi xảy ra. Hãy thử lại.';
+  return toUserFriendlyError(error, 'Đã có lỗi xảy ra. Hãy thử lại.');
 }
 
 /** Small pill action used for "Đồng ý", "Kết bạn", "Nhắn tin"... */

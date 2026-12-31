@@ -28,7 +28,7 @@ function getEndReasonInfo(reason: string | null): { chip: string; detail: string
     case 'timeout':
       return {
         chip: 'Không có phản hồi',
-        detail: 'Cuộc gọi đã hết thời gian đổ chuông 45 giây mà không có ai nghe máy.',
+        detail: 'Không có ai nghe máy. Bạn có thể thử gọi lại sau.',
       };
     case 'rejected':
       return {
@@ -67,8 +67,8 @@ function getEndReasonInfo(reason: string | null): { chip: string; detail: string
       };
     case 'not_configured':
       return {
-        chip: 'Máy chủ chưa bật gọi nhóm',
-        detail: 'Dịch vụ LiveKit chưa được cấu hình trên máy chủ.',
+        chip: 'Chưa thể gọi nhóm',
+        detail: 'Tính năng gọi nhóm tạm thời chưa sẵn sàng. Vui lòng thử lại sau.',
       };
     case 'session_replaced':
       return {
@@ -111,11 +111,6 @@ export function EndedCallScreen() {
   const subtitle = wasConnected
     ? `${kindLabel} · ${formatCallDuration(lastSummary?.durationSec ?? 0)}`
     : kindLabel;
-
-  const resolutionLabel = lastSummary?.resolution ?? (kind === 'video' ? 'HD 720p' : 'Opus');
-  const transportLabel = (lastSummary?.transport ?? (isGroup ? 'sfu' : 'p2p')).toUpperCase();
-  const latencyLabel =
-    (lastSummary?.avgLatencyMs ?? 0) > 0 ? `${lastSummary?.avgLatencyMs} ms` : '—';
 
   const CallAgainIcon = kind === 'video' ? Video : Phone;
 
@@ -184,28 +179,14 @@ export function EndedCallScreen() {
       <View style={styles.gap4} />
       <Text style={styles.subtitle}>{subtitle}</Text>
 
-      <View style={styles.gap24} />
-
-      {wasConnected ? (
-        <Card style={styles.statsCard}>
-          <View style={[styles.statCol, styles.statDivider]}>
-            <Text style={styles.statValue}>{resolutionLabel}</Text>
-            <Text style={styles.statLabel}>Chất lượng</Text>
-          </View>
-          <View style={[styles.statCol, styles.statDivider]}>
-            <Text style={[styles.statValue, { color: colors.lime }]}>{transportLabel}</Text>
-            <Text style={styles.statLabel}>Kết nối</Text>
-          </View>
-          <View style={styles.statCol}>
-            <Text style={styles.statValue}>{latencyLabel}</Text>
-            <Text style={styles.statLabel}>Độ trễ TB</Text>
-          </View>
-        </Card>
-      ) : (
-        <Card style={styles.infoCard}>
-          <Text style={styles.infoText}>{reasonInfo.detail}</Text>
-        </Card>
-      )}
+      {!wasConnected ? (
+        <>
+          <View style={styles.gap24} />
+          <Card style={styles.infoCard}>
+            <Text style={styles.infoText}>{reasonInfo.detail}</Text>
+          </Card>
+        </>
+      ) : null}
 
       <View style={styles.spacer} />
 
@@ -286,31 +267,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     color: colors.textMuted,
     textAlign: 'center',
-  },
-  statsCard: {
-    width: '100%',
-    flexDirection: 'row',
-    paddingHorizontal: 8,
-    paddingVertical: 16,
-  },
-  statCol: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 2,
-  },
-  statDivider: {
-    borderRightWidth: 1,
-    borderRightColor: colors.border,
-  },
-  statValue: {
-    fontSize: 17,
-    fontFamily: fontFamily.bold,
-    color: colors.text,
-  },
-  statLabel: {
-    fontSize: 12,
-    fontFamily: fontFamily.regular,
-    color: colors.textMuted,
   },
   infoCard: {
     width: '100%',

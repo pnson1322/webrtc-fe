@@ -213,7 +213,7 @@ export function SettingsScreen() {
           </RowCard>
           <Text style={styles.androidHint}>
             Để đổ chuông ổn định khi tắt màn hình hoặc đóng ứng dụng, hãy bật quyền toàn màn hình và
-            tắt tối ưu pin cho WebRTC.
+            tắt tối ưu pin cho ứng dụng.
           </Text>
         </View>
       ) : null}

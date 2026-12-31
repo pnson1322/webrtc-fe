@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 
+import { toUserFriendlyError } from '@/services/user-friendly-error';
+
 import { useAuthMessage } from './use-auth-message';
 
 export function useAuthAction() {
@@ -16,7 +18,7 @@ export function useAuthAction() {
     try {
       await action();
     } catch (failure) {
-      show(failure instanceof Error ? failure.message : 'Đã xảy ra lỗi. Vui lòng thử lại.', {
+      show(toUserFriendlyError(failure), {
         autoDismiss: autoDismissError,
       });
     } finally {
