@@ -81,12 +81,12 @@ export function IncomingCallScreen() {
   }, [phase]);
 
   // Per backend rules:
-  // - Group calls ring locally for 30s; declining/timeout only silences locally (never sends reject).
-  // - 1:1 calls time out on the backend at 30s with reason='timeout'; use a 35s client fallback
+  // - Group calls ring locally for 45s; declining/timeout only silences locally (never sends reject).
+  // - 1:1 calls time out on the backend at 45s with reason='timeout'; use a 50s client fallback
   //   that marks timeout locally instead of sending call:reject (which would wrongly mark 'rejected').
   useEffect(() => {
     if (phase !== 'incoming') return;
-    const delayMs = isGroup ? 30_000 : 35_000;
+    const delayMs = isGroup ? 45_000 : 50_000;
     const timeoutId = setTimeout(() => {
       const current = useCallStore.getState();
       if (current.phase !== 'incoming') return;

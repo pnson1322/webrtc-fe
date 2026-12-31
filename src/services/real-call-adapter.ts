@@ -9,6 +9,7 @@ import type {
 import { callAudioSession } from './call-audio-session';
 import { callNotificationsService } from './call-notifications';
 import { callRingtoneService } from './call-ringtone';
+import { callTokenProvider } from './call-token-provider';
 import { callsApi, fromBackendCallType, toBackendCallType } from './calls-api';
 import { CallSocketError, callsSocketClient } from './calls-socket';
 import { liveKitGroupEngine } from './livekit-group-engine';
@@ -238,15 +239,23 @@ export const realCallAdapter: CallService = {
     }
 
     try {
-      if (!callsSocketClient.isConnected()) {
-        await callsSocketClient.connect();
-      }
+      // Proactively refresh the JWT when waking from background/lock screen (>15 min)
+      // so socket connect and ICE server fetches don't waste a round-trip on 401.
+      await callTokenProvider.ensureFreshAccessToken();
       if (isAborted()) {
         await cleanupFailedAttempt();
         throw new CallSocketError('invalid_state', 'Cuộc gọi đã kết thúc.');
       }
 
       if (isGroup) {
+        if (!callsSocketClient.isConnected()) {
+          await callsSocketClient.connect();
+        }
+        if (isAborted()) {
+          await cleanupFailedAttempt();
+          throw new CallSocketError('invalid_state', 'Cuộc gọi đã kết thúc.');
+        }
+
         clearActiveContext();
         await webRtcEngine.dispose();
         const creds = await callsSocketClient.joinGroupCall(conversationId);
@@ -276,10 +285,12 @@ export const realCallAdapter: CallService = {
         return;
       }
 
-      // 1:1 P2P callee sequence: fetch ICE servers + open media -> create RTCPeerConnection -> call:accept
+      // 1:1 P2P callee sequence: connect socket, fetch ICE servers, and open media in parallel
+      // to beat the 45s ring timer -> create RTCPeerConnection -> emit call:accept.
       clearActiveContext();
       const settings = useSettingsStore.getState().settings;
-      const [iceServers, mediaResult] = await Promise.all([
+      const [, iceServers, mediaResult] = await Promise.all([
+        callsSocketClient.isConnected() ? Promise.resolve() : callsSocketClient.connect(),
         callsApi.getIceServers(),
         webRtcEngine.prepareLocalMedia(kind, settings, 'front'),
       ]);
@@ -323,7 +334,15 @@ export const realCallAdapter: CallService = {
         },
       });
 
-      await callsSocketClient.accept(callId);
+      try {
+        await callsSocketClient.accept(callId);
+      } catch (acceptError) {
+        // If already accepted (invalid_state), stay in the call and wait for offer instead of retrying.
+        if (acceptError instanceof CallSocketError && acceptError.code === 'invalid_state') {
+          return;
+        }
+        throw acceptError;
+      }
       if (isAborted()) {
         await callsSocketClient.hangup(callId).catch(() => {});
         await cleanupFailedAttempt();

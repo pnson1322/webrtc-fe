@@ -28,7 +28,7 @@ function getEndReasonInfo(reason: string | null): { chip: string; detail: string
     case 'timeout':
       return {
         chip: 'Không có phản hồi',
-        detail: 'Cuộc gọi đã hết thời gian đổ chuông 30 giây mà không có ai nghe máy.',
+        detail: 'Cuộc gọi đã hết thời gian đổ chuông 45 giây mà không có ai nghe máy.',
       };
     case 'rejected':
       return {
@@ -147,13 +147,13 @@ export function EndedCallScreen() {
   }
 
   function handleMessage() {
-    resetToIdle();
     minimizeToChat(conversationId);
+    resetToIdle();
   }
 
   function handleDone() {
-    resetToIdle();
     dismissCallModal();
+    resetToIdle();
   }
 
   return (

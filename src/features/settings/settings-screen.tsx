@@ -1,12 +1,19 @@
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Card, SegmentedControl, Toggle } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth-provider';
 import { useAuthAction } from '@/features/auth/use-auth-action';
+import {
+  getAndroidCallAlertStatus,
+  openAndroidBatteryOptimizationSettings,
+  openAndroidFullScreenIntentSettings,
+  openAndroidPowerManagerSettings,
+  type AndroidCallAlertStatus,
+} from '@/services/call-push-handler';
 import { contactService } from '@/services/contact';
 import { colors, fontFamily, spacing, typography } from '@/theme';
 import type { AppSettings } from '@/types';
@@ -97,6 +104,13 @@ export function SettingsScreen() {
   const settings = useSettingsStore((state) => state.settings);
   const setSetting = useSettingsStore((state) => state.setSetting);
   const [blockedCount, setBlockedCount] = useState<number>();
+  const [androidCallStatus, setAndroidCallStatus] = useState<AndroidCallAlertStatus | null>(null);
+
+  const refreshAndroidCallStatus = useCallback(async () => {
+    if (Platform.OS !== 'android') return;
+    const status = await getAndroidCallAlertStatus();
+    setAndroidCallStatus(status);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -110,11 +124,28 @@ export function SettingsScreen() {
           if (active) setBlockedCount(undefined);
         },
       );
+      if (Platform.OS === 'android') {
+        void getAndroidCallAlertStatus().then((status) => {
+          if (active) setAndroidCallStatus(status);
+        });
+      }
       return () => {
         active = false;
       };
     }, []),
   );
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void refreshAndroidCallStatus();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [refreshAndroidCallStatus]);
 
   return (
     <SettingsPage title="Cài đặt" backTo="/me">
@@ -150,6 +181,42 @@ export function SettingsScreen() {
         />
         <Text style={styles.description}>{qualityHints[settings.videoQuality]}</Text>
       </Card>
+
+      {Platform.OS === 'android' && androidCallStatus ? (
+        <View>
+          <SectionLabel>Đổ chuông nền (Android)</SectionLabel>
+          <RowCard>
+            {androidCallStatus.fullScreenIntentSupported ? (
+              <LinkRow
+                first
+                strong
+                label="Hiện toàn màn hình khi khóa"
+                value={androidCallStatus.fullScreenIntentEnabled ? 'Đã bật' : 'Chưa bật'}
+                onPress={() => void openAndroidFullScreenIntentSettings()}
+              />
+            ) : null}
+            <LinkRow
+              first={!androidCallStatus.fullScreenIntentSupported}
+              strong
+              label="Tối ưu pin"
+              value={androidCallStatus.batteryOptimizationEnabled ? 'Nên tắt' : 'Không giới hạn'}
+              onPress={() => void openAndroidBatteryOptimizationSettings()}
+            />
+            {androidCallStatus.powerManagerActivityAvailable ? (
+              <LinkRow
+                strong
+                label="Tự khởi chạy / tiết kiệm pin hãng"
+                value={androidCallStatus.manufacturer || 'Mở cài đặt'}
+                onPress={() => void openAndroidPowerManagerSettings()}
+              />
+            ) : null}
+          </RowCard>
+          <Text style={styles.androidHint}>
+            Để đổ chuông ổn định khi tắt màn hình hoặc đóng ứng dụng, hãy bật quyền toàn màn hình và
+            tắt tối ưu pin cho WebRTC.
+          </Text>
+        </View>
+      ) : null}
 
       <SectionLabel>Tài khoản</SectionLabel>
       <RowCard>
@@ -200,6 +267,13 @@ const styles = StyleSheet.create({
   title: { ...typography.bodyStrong, lineHeight: 20, color: colors.text },
   description: { ...typography.caption, lineHeight: 17, color: colors.textMuted },
   quality: { padding: 14, gap: 10 },
+  androidHint: {
+    ...typography.caption,
+    lineHeight: 17,
+    color: colors.textMuted,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.xs,
+  },
   logout: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10 },
   logoutIcon: { width: 18, height: 18 },
   logoutLabel: { ...typography.bodyStrong, fontFamily: fontFamily.bold, color: colors.coralSoft },

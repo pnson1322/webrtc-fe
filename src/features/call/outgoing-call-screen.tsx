@@ -70,7 +70,7 @@ export function OutgoingCallScreen() {
     };
   }, [phase, isGroup, outgoingStatus]);
 
-  // Safety timeout (35s) in case the backend timeout event is lost on a flaky link.
+  // Safety timeout (50s) in case the backend 45s timeout event is lost on a flaky link.
   useEffect(() => {
     if (phase !== 'outgoing' || outgoingStatus !== 'ringing') return;
     const timeoutId = setTimeout(() => {
@@ -80,7 +80,7 @@ export function OutgoingCallScreen() {
           if (handled) router.replace('/call/ended');
         });
       }
-    }, 35_000);
+    }, 50_000);
     return () => {
       clearTimeout(timeoutId);
     };

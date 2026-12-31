@@ -11,6 +11,10 @@ import {
   type Session,
 } from '@/services/auth-contract';
 import { mockAuthService } from '@/services/mock-auth-service';
+import {
+  stopPushDeviceListener,
+  syncPushDeviceWithBackend,
+} from '@/services/push-device-service';
 import type { User } from '@/types';
 
 type AuthStatus = 'loading' | 'signed-out' | 'profile-setup' | 'permissions' | 'ready';
@@ -91,6 +95,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       }
       setChallenge(null);
       setSession(result);
+      void syncPushDeviceWithBackend();
       return 'signed-in';
     },
     register: (input) => beginChallenge(authService.register(input)),
@@ -102,6 +107,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       if (result.purpose === 'sign-in') {
         setSession(result.session);
         setChallenge(null);
+        void syncPushDeviceWithBackend();
       }
     },
     async resendVerification() {
@@ -128,6 +134,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setSession(await authService.completePermissions(session));
     },
     async logout() {
+      stopPushDeviceListener();
       await authService.logout();
       setSession(null);
       setChallenge(null);

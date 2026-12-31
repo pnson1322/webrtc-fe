@@ -32,6 +32,45 @@ interface RefreshEnvelope {
 }
 
 const MOCK_SESSION_TOKEN = 'mock-session';
+const TOKEN_REFRESH_LEEWAY_MS = 30_000;
+
+function decodeBase64Url(input: string): string | null {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
+  const mod = padded.length % 4;
+  const base64 = mod === 0 ? padded : padded + '='.repeat(4 - mod);
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let output = '';
+  let buffer = 0;
+  let bits = 0;
+
+  for (let i = 0; i < base64.length; i += 1) {
+    const ch = base64[i];
+    if (ch === '=') break;
+    const idx = chars.indexOf(ch);
+    if (idx === -1) return null;
+    buffer = (buffer << 6) | idx;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      output += String.fromCharCode((buffer >> bits) & 0xff);
+    }
+  }
+  return output;
+}
+
+function isJwtExpiringSoon(token: string, leewayMs = TOKEN_REFRESH_LEEWAY_MS): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const json = decodeBase64Url(parts[1]);
+    if (!json) return false;
+    const payload = JSON.parse(json) as { exp?: unknown };
+    if (typeof payload.exp !== 'number') return false;
+    return payload.exp * 1000 <= Date.now() + leewayMs;
+  } catch {
+    return false;
+  }
+}
 
 type AuthExpiredListener = () => void;
 
@@ -127,16 +166,35 @@ class CallTokenProvider {
   }
 
   /**
+   * Returns a valid access token, proactively refreshing if the JWT is expired
+   * or close to expiring (useful when answering a call after the device slept >15 min).
+   */
+  async ensureFreshAccessToken(options?: {
+    preserveSessionOnUnauthorized?: boolean;
+  }): Promise<string | null> {
+    const current = await this.getAccessToken();
+    if (!current || current === MOCK_SESSION_TOKEN) {
+      return null;
+    }
+    if (!isJwtExpiringSoon(current)) {
+      return current;
+    }
+    return this.refreshAccessToken(options);
+  }
+
+  /**
    * Single-flight token refresh for POST /api/auth/refresh.
    * When live API auth is enabled, delegates to api-auth-service so REST and
    * Socket.IO share a single single-use refresh token rotation.
    */
-  async refreshAccessToken(): Promise<string | null> {
+  async refreshAccessToken(options?: {
+    preserveSessionOnUnauthorized?: boolean;
+  }): Promise<string | null> {
     if (isApiAuthEnabled) {
       if (this.inFlightRefresh) {
         return this.inFlightRefresh;
       }
-      const task = this.executeSharedRefresh().finally(() => {
+      const task = this.executeSharedRefresh(options).finally(() => {
         this.inFlightRefresh = null;
       });
       this.inFlightRefresh = task;
@@ -147,7 +205,7 @@ class CallTokenProvider {
       return this.inFlightRefresh;
     }
 
-    const task = this.executeRefresh().finally(() => {
+    const task = this.executeRefresh(options).finally(() => {
       this.inFlightRefresh = null;
     });
 
@@ -155,16 +213,20 @@ class CallTokenProvider {
     return task;
   }
 
-  private async executeSharedRefresh(): Promise<string | null> {
+  private async executeSharedRefresh(options?: {
+    preserveSessionOnUnauthorized?: boolean;
+  }): Promise<string | null> {
     try {
       const rejected = this.lastApiAccess ?? (await getApiAccess());
-      const renewed = await refreshApiAccess(rejected);
+      const renewed = await refreshApiAccess(rejected, options);
       this.lastApiAccess = renewed;
       this.memoryTokens = { accessToken: renewed.accessToken, refreshToken: '' };
       return renewed.accessToken;
     } catch (error) {
-      this.lastApiAccess = null;
-      this.memoryTokens = null;
+      if (!options?.preserveSessionOnUnauthorized) {
+        this.lastApiAccess = null;
+        this.memoryTokens = null;
+      }
       if (error instanceof SessionExpiredError) {
         this.notifyAuthExpired();
       }
@@ -172,13 +234,17 @@ class CallTokenProvider {
     }
   }
 
-  private async executeRefresh(): Promise<string | null> {
+  private async executeRefresh(options?: {
+    preserveSessionOnUnauthorized?: boolean;
+  }): Promise<string | null> {
     const baseUrl = env.apiUrl.replace(/\/+$/, '');
     if (!baseUrl) return null;
 
     const refreshToken = await this.getRefreshToken();
     if (!refreshToken) {
-      this.notifyAuthExpired();
+      if (!options?.preserveSessionOnUnauthorized) {
+        this.notifyAuthExpired();
+      }
       return null;
     }
 
@@ -197,7 +263,7 @@ class CallTokenProvider {
       const nextRefresh = body?.data?.refreshToken;
 
       if (!response.ok || typeof nextAccess !== 'string' || typeof nextRefresh !== 'string') {
-        if (response.status === 401) {
+        if (response.status === 401 && !options?.preserveSessionOnUnauthorized) {
           await this.clearTokens();
           this.notifyAuthExpired();
         }

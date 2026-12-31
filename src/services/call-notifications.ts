@@ -2,7 +2,10 @@ import { AppState, Platform } from 'react-native';
 
 import type { CallKind } from '@/types';
 
-const INCOMING_CHANNEL_ID = 'incoming-calls';
+import { cancelIncomingCallNotification } from './call-push-handler';
+import { getActiveIncomingCallSync } from './call-push-state';
+
+const INCOMING_CHANNEL_ID = 'incoming-calls-fallback';
 const REMINDER_CHANNEL_ID = 'call-reminders';
 
 export type CallNotificationAction =
@@ -57,6 +60,11 @@ class CallNotificationsService {
     isGroup: boolean;
   }): Promise<void> {
     if (Platform.OS === 'web' || AppState.currentState === 'active') return;
+    // Skip duplicate expo-notifications banner when NotifyKit already posted the full-screen call alert.
+    const active = getActiveIncomingCallSync();
+    if (Platform.OS === 'android' && active?.callId === input.callId && active.notificationShown) {
+      return;
+    }
 
     const Notifications = await this.loadModule();
     if (!Notifications) return;
@@ -93,8 +101,10 @@ class CallNotificationsService {
     }
   }
 
-  async dismissIncomingCallNotification(): Promise<void> {
+  async dismissIncomingCallNotification(callId?: string): Promise<void> {
     if (Platform.OS === 'web') return;
+    await cancelIncomingCallNotification(callId);
+
     const id = this.activeIncomingNotificationId;
     if (!id) return;
     this.activeIncomingNotificationId = null;

@@ -18,6 +18,7 @@
     },
     "android": {
       "package": "com.webrtcfe.app",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -30,7 +31,11 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.BLUETOOTH_CONNECT",
         "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.INTERNET"
+        "android.permission.INTERNET",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.USE_FULL_SCREEN_INTENT",
+        "android.permission.WAKE_LOCK",
+        "android.permission.VIBRATE"
       ],
       "predictiveBackGestureEnabled": false
     },
@@ -69,7 +74,16 @@
           "microphonePermission": "Cho phép WebRTC dùng micrô để gọi thoại và gửi ghi âm."
         }
       ],
-      "expo-notifications"
+      "expo-notifications",
+      "@react-native-firebase/app",
+      [
+        "@react-native-firebase/messaging",
+        {
+          "installationIdEnabled": true
+        }
+      ],
+      "react-native-notify-kit",
+      "./plugins/with-incoming-call-android"
     ],
     "experiments": {
       "typedRoutes": true,

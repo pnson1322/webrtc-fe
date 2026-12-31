@@ -13,6 +13,7 @@ import {
 import { callService, isApiCallEnabled } from '@/services/call';
 import { callAudioSession } from '@/services/call-audio-session';
 import { callNotificationsService } from '@/services/call-notifications';
+import { clearActiveIncomingCall, markCallIdEnded } from '@/services/call-push-state';
 import { callRingtoneService } from '@/services/call-ringtone';
 import { CallSocketError } from '@/services/calls-socket';
 import {
@@ -701,7 +702,8 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
 
     const mySeq = sessionSeq;
     callRingtoneService.stop();
-    void callNotificationsService.dismissIncomingCallNotification();
+    void callNotificationsService.dismissIncomingCallNotification(state.callId);
+    void clearActiveIncomingCall(state.callId);
     set({ busyAction: 'accepting', permissionState: EMPTY_PERMISSION_STATE });
 
     try {
@@ -808,7 +810,9 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     sessionSeq += 1;
     set({ busyAction: 'ending' });
     callRingtoneService.stop();
-    void callNotificationsService.dismissIncomingCallNotification();
+    void callNotificationsService.dismissIncomingCallNotification(state.callId);
+    void markCallIdEnded(state.callId);
+    void clearActiveIncomingCall(state.callId);
 
     await callService.declineCall(state.callId, { isGroup: state.isGroup }).catch(() => {});
     await webRtcEngine.dispose();
@@ -830,7 +834,8 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     if (!state.isGroup || state.phase !== 'incoming') return;
     sessionSeq += 1;
     callRingtoneService.stop();
-    void callNotificationsService.dismissIncomingCallNotification();
+    void callNotificationsService.dismissIncomingCallNotification(state.callId);
+    void clearActiveIncomingCall(state.callId);
     set({
       phase: 'idle',
       busyAction: null,
@@ -1128,7 +1133,9 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     sessionSeq += 1;
     set({ busyAction: 'ending' });
     callRingtoneService.stop();
-    void callNotificationsService.dismissIncomingCallNotification();
+    void callNotificationsService.dismissIncomingCallNotification(state.callId);
+    void markCallIdEnded(state.callId);
+    void clearActiveIncomingCall(state.callId);
 
     const wasConnected = state.connectedAtMs !== null;
     const durationSec = wasConnected
@@ -1398,7 +1405,9 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
 
     sessionSeq += 1;
     callRingtoneService.stop();
-    void callNotificationsService.dismissIncomingCallNotification();
+    void callNotificationsService.dismissIncomingCallNotification(callId || state.callId);
+    void markCallIdEnded(callId || state.callId);
+    void clearActiveIncomingCall(callId || state.callId);
 
     const wasConnected = state.connectedAtMs !== null;
     const durationSec = wasConnected

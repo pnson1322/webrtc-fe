@@ -41,4 +41,11 @@ export const authApi = {
     }),
   removeAvatar: (token: string) =>
     apiClient.request<void>('/api/users/me/avatar', { token, method: 'DELETE' }),
+  /** Registers the device's Firebase Installation ID (FID) for incoming call pushes. */
+  setPushDevice: (token: string, fid: string) =>
+    apiClient.request<void>('/api/users/me/push-device', {
+      token,
+      method: 'PUT',
+      json: { fid },
+    }),
 };

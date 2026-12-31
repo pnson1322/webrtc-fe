@@ -114,7 +114,10 @@ function isUnauthorized(error: unknown) {
   return error instanceof ApiError && error.status === 401;
 }
 
-export function refreshApiAccess(rejected: ApiAccess): Promise<ApiAccess> {
+export function refreshApiAccess(
+  rejected: ApiAccess,
+  options?: { preserveSessionOnUnauthorized?: boolean },
+): Promise<ApiAccess> {
   return runSessionTask(async () => {
     const current = await requireSession(rejected.generation);
     if (rejected.revision !== revision) return toAccess(current);
@@ -125,6 +128,9 @@ export function refreshApiAccess(rejected: ApiAccess): Promise<ApiAccess> {
       return toAccess(renewed);
     } catch (error) {
       if (!isUnauthorized(error)) throw error;
+      if (options?.preserveSessionOnUnauthorized) {
+        throw error;
+      }
       await clearSession();
       throw new SessionExpiredError();
     }

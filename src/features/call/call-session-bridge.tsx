@@ -3,7 +3,7 @@ import Phone from 'lucide-react-native/icons/phone';
 import PhoneOff from 'lucide-react-native/icons/phone-off';
 import Video from 'lucide-react-native/icons/video';
 import { useEffect, useRef } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { env } from '@/config/env';
@@ -11,6 +11,19 @@ import { useAuth } from '@/features/auth/auth-provider';
 import { useChatStore } from '@/features/chat/use-chat-store';
 import { callAudioSession } from '@/services/call-audio-session';
 import { callNotificationsService } from '@/services/call-notifications';
+import {
+  attachCallPushForegroundHandlers,
+  cancelIncomingCallNotification,
+  flushPendingIncomingCallAction,
+} from '@/services/call-push-handler';
+import {
+  clearActiveIncomingCall,
+  isCallIdEndedSync,
+  markCallIdEnded,
+  setActiveIncomingCall,
+  type ActiveIncomingCallRecord,
+  type PendingIncomingCallAction,
+} from '@/services/call-push-state';
 import { callRingtoneService } from '@/services/call-ringtone';
 import { callTokenProvider } from '@/services/call-token-provider';
 import {
@@ -20,6 +33,10 @@ import {
 } from '@/services/calls-api';
 import { CallSocketError, callsSocketClient } from '@/services/calls-socket';
 import { liveKitGroupEngine } from '@/services/livekit-group-engine';
+import {
+  getLatestRegisteredFid,
+  syncPushDeviceWithBackend,
+} from '@/services/push-device-service';
 import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius, spacing } from '@/theme';
 import type { User } from '@/types';
@@ -51,6 +68,101 @@ function mapSummaryToUser(summary: BackendUserSummaryDto): User {
     avatarColor: colorForId(summary.id),
     isOnline: true,
   };
+}
+
+function mapPushRecordToUser(record: ActiveIncomingCallRecord): User {
+  const id = record.callerId || record.conversationId;
+  return {
+    id,
+    username: record.callerUsername || id,
+    displayName: record.callerDisplayName || record.title,
+    avatarColor: colorForId(id),
+    avatarUrl: record.callerAvatarUrl || undefined,
+    isOnline: true,
+  };
+}
+
+function hydrateIncomingStoreFromPush(
+  record: ActiveIncomingCallRecord,
+  selfUser?: User,
+): void {
+  const store = useCallStore.getState();
+  if (store.callId === record.callId && isLiveCallPhase(store.phase)) {
+    return;
+  }
+
+  const kind = fromBackendCallType(record.type);
+  const caller = mapPushRecordToUser(record);
+
+  if (record.isGroup) {
+    const matchedConversation = useChatStore
+      .getState()
+      .conversations.find((c) => c.id === record.conversationId);
+    updateChatActiveCall(record.conversationId, {
+      callId: record.callId,
+      kind,
+      participantCount: 1,
+      startedAt: new Date(record.receivedAtMs).toISOString(),
+    });
+    store.receiveIncomingGroupCall({
+      callId: record.callId,
+      groupId: record.conversationId,
+      groupName: matchedConversation?.title || record.title,
+      startedBy: caller,
+      kind,
+      selfUser,
+    });
+    return;
+  }
+
+  store.receiveIncomingCall({
+    callId: record.callId,
+    caller,
+    kind,
+    selfUser,
+  });
+}
+
+function handlePendingPushAction(
+  pending: PendingIncomingCallAction,
+  selfUser?: User,
+): void {
+  if (isCallIdEndedSync(pending.call.callId)) return;
+
+  const store = useCallStore.getState();
+  if (
+    store.callId &&
+    store.callId !== pending.call.callId &&
+    isLiveCallPhase(store.phase)
+  ) {
+    return;
+  }
+
+  const kind = fromBackendCallType(pending.call.type);
+  hydrateIncomingStoreFromPush(pending.call, selfUser);
+
+  if (pending.action === 'accept') {
+    void useCallStore
+      .getState()
+      .acceptIncomingCall(kind)
+      .then(() => {
+        const next = useCallStore.getState();
+        if (next.permissionState.visible || next.phase === 'incoming') {
+          router.push('/call/incoming');
+        } else if (next.phase === 'group') {
+          router.replace('/call/group');
+        } else if (next.phase === 'video') {
+          router.replace('/call/video');
+        } else if (next.phase === 'voice') {
+          router.replace('/call/voice');
+        }
+      });
+    return;
+  }
+
+  if (useCallStore.getState().phase === 'incoming') {
+    router.push('/call/incoming');
+  }
 }
 
 function isActiveDirectPhase(phase: string): boolean {
@@ -282,6 +394,16 @@ export function CallSessionBridge() {
         void callAudioSession.reassertCurrentRoute();
       }
 
+      if (Platform.OS === 'android' && !getLatestRegisteredFid()) {
+        void syncPushDeviceWithBackend();
+      }
+
+      void flushPendingIncomingCallAction().then((pending) => {
+        if (pending) {
+          handlePendingPushAction(pending, user ?? undefined);
+        }
+      });
+
       if (
         (env.signalingUrl || env.apiUrl) &&
         !callsSocketClient.isConnected() &&
@@ -298,9 +420,9 @@ export function CallSessionBridge() {
     return () => {
       subscription.remove();
     };
-  }, [status]);
+  }, [status, user]);
 
-  // Global /calls socket, WebRTC ICE, LiveKit, and notification bindings.
+  // Global /calls socket, FCM push, WebRTC ICE, LiveKit, and notification bindings.
   useEffect(() => {
     if (status !== 'ready') {
       hasConnectedOnceRef.current = false;
@@ -310,13 +432,72 @@ export function CallSessionBridge() {
 
     let cancelled = false;
 
+    // Register / re-sync Firebase Installation ID every time app opens while signed in.
+    void syncPushDeviceWithBackend();
+
+    const unsubPushForeground = attachCallPushForegroundHandlers({
+      isBusyWithOtherCall: (callId) => {
+        const store = useCallStore.getState();
+        return isLiveCallPhase(store.phase) && store.callId !== callId;
+      },
+      isAlreadyHandlingCall: (callId) => {
+        const store = useCallStore.getState();
+        return isLiveCallPhase(store.phase) && store.callId === callId;
+      },
+      onIncomingCall: (record) => {
+        if (isCallIdEndedSync(record.callId)) return;
+        const store = useCallStore.getState();
+        if (isLiveCallPhase(store.phase)) return;
+        hydrateIncomingStoreFromPush(record, user ?? undefined);
+        router.push('/call/incoming');
+      },
+      onCallEnded: (callId, reason) => {
+        void useCallStore
+          .getState()
+          .handleRemoteCallEnded(callId, reason)
+          .then((handled) => {
+            if (handled) {
+              router.replace('/call/ended');
+            }
+          });
+      },
+      onPendingAction: (pending) => {
+        handlePendingPushAction(pending, user ?? undefined);
+      },
+    });
+
+    void flushPendingIncomingCallAction().then((pending) => {
+      if (!cancelled && pending) {
+        handlePendingPushAction(pending, user ?? undefined);
+      }
+    });
+
     const unsubIncoming = callsSocketClient.onIncomingCall((event) => {
+      if (isCallIdEndedSync(event.callId)) return;
       const store = useCallStore.getState();
+      // Ignore duplicate call:incoming when push already opened/accepted this same callId.
+      if (store.callId === event.callId && isLiveCallPhase(store.phase)) {
+        return;
+      }
       if (store.phase !== 'idle' && store.phase !== 'ended') {
         return;
       }
 
       const kind = fromBackendCallType(event.type);
+      void setActiveIncomingCall({
+        callId: event.callId,
+        isGroup: false,
+        type: event.type,
+        conversationId: event.caller.id,
+        title: event.caller.displayName,
+        avatarUrl: '',
+        callerId: event.caller.id,
+        callerUsername: event.caller.username,
+        callerDisplayName: event.caller.displayName,
+        callerAvatarUrl: '',
+        receivedAtMs: Date.now(),
+        notificationShown: false,
+      });
       store.receiveIncomingCall({
         callId: event.callId,
         caller: mapSummaryToUser(event.caller),
@@ -333,6 +514,7 @@ export function CallSessionBridge() {
     });
 
     const unsubGroupStarted = callsSocketClient.onGroupCallStarted((event) => {
+      if (isCallIdEndedSync(event.callId)) return;
       const kind = fromBackendCallType(event.type);
       const matchedConversation = useChatStore
         .getState()
@@ -347,10 +529,28 @@ export function CallSessionBridge() {
       });
 
       const store = useCallStore.getState();
+      if (store.callId === event.callId && isLiveCallPhase(store.phase)) {
+        return;
+      }
       if (store.phase !== 'idle' && store.phase !== 'ended') {
         return;
       }
 
+      const groupTitle = matchedConversation?.title || event.startedBy.displayName;
+      void setActiveIncomingCall({
+        callId: event.callId,
+        isGroup: true,
+        type: event.type,
+        conversationId: event.groupId,
+        title: groupTitle,
+        avatarUrl: '',
+        callerId: event.startedBy.id,
+        callerUsername: event.startedBy.username,
+        callerDisplayName: event.startedBy.displayName,
+        callerAvatarUrl: '',
+        receivedAtMs: Date.now(),
+        notificationShown: false,
+      });
       store.receiveIncomingGroupCall({
         callId: event.callId,
         groupId: event.groupId,
@@ -361,7 +561,7 @@ export function CallSessionBridge() {
       });
       void callNotificationsService.presentIncomingCallNotificationIfBackgrounded({
         callId: event.callId,
-        callerName: matchedConversation?.title || event.startedBy.displayName,
+        callerName: groupTitle,
         kind,
         isGroup: true,
       });
@@ -424,6 +624,9 @@ export function CallSessionBridge() {
     });
 
     const unsubCallEnded = callsSocketClient.onCallEnded((event) => {
+      void markCallIdEnded(event.callId);
+      void cancelIncomingCallNotification(event.callId);
+      void clearActiveIncomingCall(event.callId);
       void useCallStore
         .getState()
         .handleRemoteCallEnded(event.callId, event.reason)
@@ -435,6 +638,9 @@ export function CallSessionBridge() {
     });
 
     const unsubGroupEnded = callsSocketClient.onGroupCallEnded((event) => {
+      void markCallIdEnded(event.callId);
+      void cancelIncomingCallNotification(event.callId);
+      void clearActiveIncomingCall(event.callId);
       updateChatActiveCall(event.groupId, undefined);
       void useCallStore
         .getState()
@@ -479,10 +685,11 @@ export function CallSessionBridge() {
       const store = useCallStore.getState();
       if (store.isGroup) return;
 
-      // Per backend rules, a dropped socket while ringing ends a 1:1 call immediately.
+      // Per backend push docs: when push is registered (Android), a callee whose socket drops
+      // while ringing stays in the call and receives call:incoming again on reconnect.
       if (
-        (store.phase === 'outgoing' || store.phase === 'incoming') &&
-        store.callId
+        store.callId &&
+        (store.phase === 'outgoing' || (store.phase === 'incoming' && Platform.OS !== 'android'))
       ) {
         void store.handleRemoteCallEnded(store.callId, 'connection_lost').then((handled) => {
           if (handled) router.replace('/call/ended');
@@ -557,6 +764,7 @@ export function CallSessionBridge() {
 
     return () => {
       cancelled = true;
+      unsubPushForeground();
       unsubIncoming();
       unsubGroupStarted();
       unsubAccepted();
