@@ -90,7 +90,11 @@ export function PermissionsScreen() {
           current.microphone === 'undetermined'
             ? await askDevicePermission('microphone')
             : current.microphone;
-        setStatuses({ ...current, camera, microphone });
+        const notifications =
+          current.notifications === 'undetermined'
+            ? await askDevicePermission('notifications')
+            : current.notifications;
+        setStatuses({ ...current, camera, microphone, notifications });
         if (microphone === 'denied') {
           showDenied('microphone');
           return;

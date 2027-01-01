@@ -88,7 +88,14 @@ export function ChatSearchScreen() {
                 onPress={() => router.back()}
                 style={({ pressed }) => [styles.result, pressed && styles.pressed]}
               >
-                <Avatar name={senderName(message.senderId)} color={colors.sky} size="sm" />
+                <Avatar
+                  name={senderName(message.senderId)}
+                  color={colors.sky}
+                  imageUrl={
+                    conversation?.members.find((m) => m.id === message.senderId)?.avatarUrl
+                  }
+                  size="sm"
+                />
                 <View style={styles.resultCopy}>
                   <Text style={styles.resultMeta}>
                     {senderName(message.senderId)} · {formatMessageDay(message.createdAt)}{' '}

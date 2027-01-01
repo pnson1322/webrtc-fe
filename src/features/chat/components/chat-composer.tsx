@@ -143,7 +143,7 @@ export function ChatComposer({
             value={draft}
             onChangeText={setDraft}
             multiline
-            maxLength={2000}
+            maxLength={4000}
             onSubmitEditing={() => void handleSendText()}
             submitBehavior="submit"
             style={styles.textInput}

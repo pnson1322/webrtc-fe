@@ -10,7 +10,8 @@ export type CallEndReason =
   | 'rejected'
   | 'cancelled'
   | 'hangup'
-  | 'connection_lost';
+  | 'connection_lost'
+  | 'unavailable';
 
 export type GroupCallEndReason = 'timeout' | 'ended' | 'connection_lost';
 

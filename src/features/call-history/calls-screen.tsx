@@ -24,7 +24,9 @@ import type { CallLog } from '@/types';
 type CallFilter = 'all' | 'missed';
 
 function isMissedCall(call: CallLog) {
-  return call.status === 'missed' || call.status === 'no_answer';
+  return (
+    call.direction === 'incoming' && (call.status === 'missed' || call.status === 'no_answer')
+  );
 }
 
 /** "10:30" today, "Hôm qua 10:30" exactly one day ago, otherwise "10/12 10:30". */
@@ -125,6 +127,7 @@ export function CallsScreen() {
         await startGroupCall({
           conversationId: call.peer.groupId,
           title: call.peer.title,
+          kind: call.kind,
         });
         router.push('/call/group');
       } else {

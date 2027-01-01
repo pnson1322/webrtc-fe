@@ -12,7 +12,15 @@ import UserRoundX from 'lucide-react-native/icons/user-round-x';
 import Video from 'lucide-react-native/icons/video';
 import X from 'lucide-react-native/icons/x';
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar, Button, Card, Chip, EmptyState, TextField, Toggle } from '@/components/ui';
@@ -35,6 +43,7 @@ import { useChatStore } from './use-chat-store';
 type PendingAction =
   | { type: 'leave' }
   | { type: 'block' }
+  | { type: 'unfriend' }
   | { type: 'delete-group' }
   | { type: 'remove-member'; member: User };
 
@@ -45,7 +54,9 @@ export function ConversationInfoScreen() {
   const self = user ?? currentUser;
 
   const conversation = useChatStore((state) => state.conversations.find((item) => item.id === id));
-  const loadConversations = useChatStore((state) => state.loadConversations);
+  const loadConversation = useChatStore((state) => state.loadConversation);
+  const friends = useChatStore((state) => state.friends);
+  const loadFriends = useChatStore((state) => state.loadFriends);
   const setMuted = useChatStore((state) => state.setMuted);
   const leaveConversation = useChatStore((state) => state.leaveConversation);
   const removeConversation = useChatStore((state) => state.removeConversation);
@@ -65,6 +76,7 @@ export function ConversationInfoScreen() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
 
   // The backend has no media endpoint, so this lists what the thread already loaded.
@@ -76,11 +88,12 @@ export function ConversationInfoScreen() {
 
   // Deep links open this screen without the inbox having loaded the list.
   useEffect(() => {
-    if (!conversation) void loadConversations();
-  }, [conversation, loadConversations]);
+    if (!conversation) void loadConversation(id);
+  }, [conversation, id, loadConversation]);
 
   const isGroup = conversation?.type === 'group';
   const peer = conversation?.members.find((member) => member.id !== self.id);
+  const isFriend = Boolean(!isGroup && peer && friends.some((f) => f.id === peer.id));
   const isOwner = Boolean(isGroup && conversation?.adminIds?.includes(self.id));
   // Any member can add their friends to a group; 1:1 chats have no group endpoint.
   const canAddMembers = Boolean(isGroup);
@@ -117,14 +130,20 @@ export function ConversationInfoScreen() {
     if (!conversation || avatarBusy) return;
     setAvatarPickerOpen(false);
     setActionError(null);
+    setAvatarError(null);
     try {
       const picked = await pickAvatar(source);
       if (!picked) return;
       setAvatarBusy(true);
       const updated = await setGroupAvatar(conversation.id, picked);
-      if (!updated) setActionError('Không cập nhật được ảnh nhóm. Hãy thử lại.');
+      if (!updated) {
+        setAvatarError(
+          useChatStore.getState().groupError ?? 'Không cập nhật được ảnh nhóm. Hãy thử lại.',
+        );
+      }
     } catch (error) {
-      setActionError(toUserFriendlyAvatarError(error, 'Không cập nhật được ảnh nhóm.'));
+      if (__DEV__) console.warn('[group-avatar] pick failed:', error);
+      setAvatarError(toUserFriendlyAvatarError(error, 'Không cập nhật được ảnh nhóm.'));
     } finally {
       setAvatarBusy(false);
     }
@@ -134,10 +153,15 @@ export function ConversationInfoScreen() {
     if (!conversation || avatarBusy) return;
     setAvatarPickerOpen(false);
     setActionError(null);
+    setAvatarError(null);
     setAvatarBusy(true);
     const updated = await deleteGroupAvatar(conversation.id);
     setAvatarBusy(false);
-    if (!updated) setActionError('Không xoá được ảnh nhóm. Hãy thử lại.');
+    if (!updated) {
+      setAvatarError(
+        useChatStore.getState().groupError ?? 'Không xoá được ảnh nhóm. Hãy thử lại.',
+      );
+    }
   }
 
   async function handleLeave() {
@@ -180,6 +204,18 @@ export function ConversationInfoScreen() {
       router.replace('/chats');
     } catch (error) {
       setActionError(toUserFriendlyError(error, 'Không chặn được người dùng này.'));
+    }
+  }
+
+  async function handleUnfriend() {
+    if (!peer) return;
+    setPendingAction(null);
+    setActionError(null);
+    try {
+      await contactService.removeFriend(peer.id);
+      await loadFriends();
+    } catch (error) {
+      setActionError(toUserFriendlyError(error, 'Không huỷ kết bạn được. Hãy thử lại.'));
     }
   }
 
@@ -251,6 +287,11 @@ export function ConversationInfoScreen() {
         <View style={styles.identity}>
           <View style={styles.avatarWrap}>
             <ConversationAvatar conversation={conversation} selfId={self.id} size="xl" />
+            {avatarBusy && (
+              <View style={styles.avatarLoading}>
+                <ActivityIndicator color={colors.lime} />
+              </View>
+            )}
             {isOwner && (
               <Pressable
                 accessibilityRole="button"
@@ -263,6 +304,11 @@ export function ConversationInfoScreen() {
               </Pressable>
             )}
           </View>
+          {avatarError && (
+            <Text accessibilityLiveRegion="polite" style={styles.avatarError}>
+              {avatarError}
+            </Text>
+          )}
           {isOwner && avatarPickerOpen && (
             <View style={styles.avatarMenu}>
               <Button
@@ -353,6 +399,7 @@ export function ConversationInfoScreen() {
               <Avatar
                 name={member.displayName}
                 color={member.avatarColor}
+                imageUrl={member.avatarUrl}
                 online={member.isOnline}
                 size="sm"
               />
@@ -424,12 +471,22 @@ export function ConversationInfoScreen() {
         </Card>
 
         {!isGroup && peer && (
-          <Button
-            label="Chặn người dùng"
-            variant="secondary"
-            icon={<UserRoundX size={18} color={colors.text} />}
-            onPress={() => setPendingAction({ type: 'block' })}
-          />
+          <View style={styles.dangerActions}>
+            {isFriend && (
+              <Button
+                label="Huỷ kết bạn"
+                variant="secondary"
+                icon={<UserMinus size={18} color={colors.text} />}
+                onPress={() => setPendingAction({ type: 'unfriend' })}
+              />
+            )}
+            <Button
+              label="Chặn người dùng"
+              variant="secondary"
+              icon={<UserRoundX size={18} color={colors.text} />}
+              onPress={() => setPendingAction({ type: 'block' })}
+            />
+          </View>
         )}
         {actionError && (
           <Text accessibilityLiveRegion="polite" style={styles.error}>
@@ -444,10 +501,17 @@ export function ConversationInfoScreen() {
         onClose={() => setInviteVisible(false)}
         onInvite={(users) => {
           setInviteVisible(false);
+          setActionError(null);
           void addMembers(
             conversation.id,
             users.map((user) => user.id),
-          );
+          ).then((updated) => {
+            if (!updated) {
+              setActionError(
+                useChatStore.getState().groupError ?? 'Không thêm thành viên được. Hãy thử lại.',
+              );
+            }
+          });
         }}
       />
 
@@ -504,45 +568,53 @@ export function ConversationInfoScreen() {
         title={
           pendingAction?.type === 'block'
             ? `Chặn ${peer?.displayName}?`
-            : pendingAction?.type === 'delete-group'
-              ? 'Giải tán nhóm?'
-              : pendingAction?.type === 'remove-member'
-                ? `Xoá ${pendingAction.member.displayName} khỏi nhóm?`
-                : isGroup
-                  ? 'Rời khỏi nhóm?'
-                  : 'Xoá cuộc trò chuyện?'
+            : pendingAction?.type === 'unfriend'
+              ? `Huỷ kết bạn với ${peer?.displayName}?`
+              : pendingAction?.type === 'delete-group'
+                ? 'Giải tán nhóm?'
+                : pendingAction?.type === 'remove-member'
+                  ? `Xoá ${pendingAction.member.displayName} khỏi nhóm?`
+                  : isGroup
+                    ? 'Rời khỏi nhóm?'
+                    : 'Xoá cuộc trò chuyện?'
         }
         description={
           pendingAction?.type === 'block'
             ? 'Người này sẽ không thể nhắn tin hay gọi cho bạn, và cuộc trò chuyện sẽ bị xoá khỏi danh sách.'
-            : pendingAction?.type === 'delete-group'
-              ? 'Nhóm và toàn bộ tin nhắn sẽ bị xoá với tất cả thành viên. Thao tác này không thể hoàn tác.'
-              : pendingAction?.type === 'remove-member'
-                ? `${pendingAction.member.displayName} sẽ không còn truy cập được nhóm này nữa.`
-                : isGroup
-                  ? 'Bạn sẽ không nhận được tin nhắn mới từ nhóm này nữa.'
-                  : 'Cuộc trò chuyện sẽ bị xoá khỏi danh sách của bạn.'
+            : pendingAction?.type === 'unfriend'
+              ? 'Hai người sẽ không còn là bạn bè. Bạn có thể gửi lời mời kết bạn lại sau này.'
+              : pendingAction?.type === 'delete-group'
+                ? 'Nhóm và toàn bộ tin nhắn sẽ bị xoá với tất cả thành viên. Thao tác này không thể hoàn tác.'
+                : pendingAction?.type === 'remove-member'
+                  ? `${pendingAction.member.displayName} sẽ không còn truy cập được nhóm này nữa.`
+                  : isGroup
+                    ? 'Bạn sẽ không nhận được tin nhắn mới từ nhóm này nữa.'
+                    : 'Cuộc trò chuyện sẽ bị xoá khỏi danh sách của bạn.'
         }
         confirmLabel={
           pendingAction?.type === 'block'
             ? 'Chặn'
-            : pendingAction?.type === 'delete-group'
-              ? 'Giải tán'
-              : pendingAction?.type === 'remove-member'
-                ? 'Xoá thành viên'
-                : isGroup
-                  ? 'Rời nhóm'
-                  : 'Xoá'
+            : pendingAction?.type === 'unfriend'
+              ? 'Huỷ kết bạn'
+              : pendingAction?.type === 'delete-group'
+                ? 'Giải tán'
+                : pendingAction?.type === 'remove-member'
+                  ? 'Xoá thành viên'
+                  : isGroup
+                    ? 'Rời nhóm'
+                    : 'Xoá'
         }
         onCancel={() => setPendingAction(null)}
         onConfirm={() =>
           void (pendingAction?.type === 'block'
             ? handleBlock()
-            : pendingAction?.type === 'delete-group'
-              ? handleDeleteGroup()
-              : pendingAction?.type === 'remove-member'
-                ? handleRemoveMember(pendingAction.member)
-                : handleLeave())
+            : pendingAction?.type === 'unfriend'
+              ? handleUnfriend()
+              : pendingAction?.type === 'delete-group'
+                ? handleDeleteGroup()
+                : pendingAction?.type === 'remove-member'
+                  ? handleRemoveMember(pendingAction.member)
+                  : handleLeave())
         }
       />
     </View>
@@ -575,6 +647,7 @@ function QuickAction({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
+  dangerActions: { gap: spacing.sm },
   header: {
     width: '100%',
     maxWidth: contentMaxWidth,
@@ -605,6 +678,23 @@ const styles = StyleSheet.create({
   },
   identity: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
   avatarWrap: { position: 'relative' },
+  avatarLoading: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(11, 12, 16, 0.55)',
+  },
+  avatarError: {
+    ...typography.caption,
+    color: colors.coralSoft,
+    textAlign: 'center',
+    paddingHorizontal: spacing.lg,
+  },
   cameraBadge: {
     position: 'absolute',
     right: -4,

@@ -18,6 +18,7 @@ export function useAuthAction() {
     try {
       await action();
     } catch (failure) {
+      if (__DEV__) console.warn('[action-error]', failure);
       show(toUserFriendlyError(failure), {
         autoDismiss: autoDismissError,
       });

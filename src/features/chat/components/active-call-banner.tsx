@@ -28,13 +28,16 @@ function useElapsedSeconds(startedAt: string, active: boolean, liveSeconds: numb
 export function ActiveCallBanner({ conversation }: ActiveCallBannerProps) {
   const call = conversation.activeCall;
   const joinGroupCall = useCallStore((state) => state.startGroupCall);
-  const title = useCallStore((state) => state.title);
+  const activeConversationId = useCallStore((state) => state.conversationId);
   const participants = useCallStore((state) => state.participants);
   const durationSec = useCallStore((state) => state.durationSec);
   const phase = useCallStore((state) => state.phase);
 
   const isThisCall =
-    Boolean(call) && phase !== 'idle' && phase !== 'ended' && title === conversation.title;
+    Boolean(call) &&
+    phase !== 'idle' &&
+    phase !== 'ended' &&
+    activeConversationId === conversation.id;
   const elapsed = useElapsedSeconds(call?.startedAt ?? '', isThisCall, durationSec);
   if (!call) return null;
   const count = isThisCall ? participants.length : call.participantCount;

@@ -3,10 +3,11 @@ import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import MessageCircle from 'lucide-react-native/icons/message-circle';
 import Phone from 'lucide-react-native/icons/phone';
 import Video from 'lucide-react-native/icons/video';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -24,6 +25,7 @@ import { chatService } from '@/services/chat';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme';
 import type { Message } from '@/types';
 
+import { ActiveCallBanner } from './components/active-call-banner';
 import { ChatComposer, type ComposerSend } from './components/chat-composer';
 import { DaySeparator, MessageBubble } from './components/message-bubble';
 import { formatLastSeen, formatMessageDay } from './format';
@@ -41,6 +43,7 @@ export function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<MessageRow>>(null);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const { user } = useAuth();
   const self = user ?? currentUser;
 
@@ -49,7 +52,8 @@ export function ConversationScreen() {
   const status = useChatStore((state) => state.messagesStatus[id]);
   const error = useChatStore((state) => state.messagesError[id]);
   const loadMessages = useChatStore((state) => state.loadMessages);
-  const loadConversations = useChatStore((state) => state.loadConversations);
+  const loadConversation = useChatStore((state) => state.loadConversation);
+  const refreshGroupCall = useChatStore((state) => state.refreshGroupCall);
   const sendMessage = useChatStore((state) => state.sendMessage);
   const startRealtime = useChatStore((state) => state.startRealtime);
   const setActiveConversation = useChatStore((state) => state.setActiveConversation);
@@ -58,6 +62,21 @@ export function ConversationScreen() {
   const loadingMore = useChatStore((state) => Boolean(state.loadingMore[id]));
 
   useEffect(() => startRealtime(), [startRealtime]);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setKeyboardVisible(true);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardVisible(false);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const startOutgoingCall = useCallStore((state) => state.startOutgoingCall);
   const startGroupCall = useCallStore((state) => state.startGroupCall);
@@ -70,8 +89,14 @@ export function ConversationScreen() {
 
   // Deep links open this screen without the inbox having loaded the list.
   useEffect(() => {
-    if (!conversation) void loadConversations();
-  }, [conversation, loadConversations]);
+    if (!conversation) void loadConversation(id);
+  }, [conversation, id, loadConversation]);
+
+  // Refresh the active group call banner when opening a group thread.
+  const isGroupThread = conversation?.type === 'group';
+  useEffect(() => {
+    if (isGroupThread) void refreshGroupCall(id);
+  }, [isGroupThread, id, refreshGroupCall]);
 
   // Rows are: a day separator, then the message. Built once per message list.
   const rows = useMemo<MessageRow[]>(() => {
@@ -93,12 +118,16 @@ export function ConversationScreen() {
     return items;
   }, [messages]);
 
+  // Inverted FlatList expects newest-first order so offset 0 stays pinned above the composer.
+  const invertedRows = useMemo<MessageRow[]>(() => [...rows].reverse(), [rows]);
+
   function goBack() {
     if (router.canGoBack()) router.back();
     else router.replace('/chats');
   }
 
   async function handleSend(payload: ComposerSend) {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
     await sendMessage({ conversationId: id, ...payload });
   }
 
@@ -151,10 +180,7 @@ export function ConversationScreen() {
           : 'Không hoạt động';
 
   return (
-    <KeyboardAvoidingView
-      style={styles.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardAvoidingView style={styles.screen} behavior="padding">
       <View style={[styles.header, { paddingTop: Math.max(insets.top, spacing.md) }]}>
         <View style={styles.headerInner}>
           <Pressable
@@ -175,6 +201,7 @@ export function ConversationScreen() {
               <Avatar
                 name={conversation.title}
                 color={peer?.avatarColor ?? colors.lime}
+                imageUrl={conversation.avatarUrl ?? peer?.avatarUrl}
                 online={peer?.isOnline}
                 size="md"
               />
@@ -207,6 +234,12 @@ export function ConversationScreen() {
         </View>
       </View>
 
+      {conversation?.type === 'group' && conversation.activeCall && (
+        <View style={styles.activeCallWrap}>
+          <ActiveCallBanner conversation={conversation} />
+        </View>
+      )}
+
       {status === 'loading' && !messages ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.lime} />
@@ -233,7 +266,9 @@ export function ConversationScreen() {
       ) : (
         <FlatList
           ref={listRef}
-          data={rows}
+          style={styles.list}
+          inverted
+          data={invertedRows}
           keyExtractor={(item) => item.key}
           renderItem={({ item }) =>
             item.day ? (
@@ -246,8 +281,8 @@ export function ConversationScreen() {
               />
             ) : null
           }
-          contentContainerStyle={styles.thread}
-          ListHeaderComponent={
+          contentContainerStyle={[styles.thread, styles.threadInverted]}
+          ListFooterComponent={
             hasMore ? (
               <View style={styles.moreRow}>
                 <Button
@@ -259,12 +294,18 @@ export function ConversationScreen() {
               </View>
             ) : undefined
           }
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
         />
       )}
 
-      <View style={{ paddingBottom: Math.max(insets.bottom, spacing.md) }}>
+      <View
+        style={[
+          styles.composerWrap,
+          { paddingBottom: keyboardVisible ? spacing.sm : Math.max(insets.bottom, spacing.md) },
+        ]}
+      >
         <ChatComposer onSend={handleSend} hideMediaControls={!chatService.isMock} />
       </View>
     </KeyboardAvoidingView>
@@ -291,6 +332,13 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, minWidth: 0, gap: 2 },
   headerTitle: { ...typography.bodyStrong, color: colors.text },
   headerSubtitle: { ...typography.caption, color: colors.textMuted },
+  activeCallWrap: {
+    width: '100%',
+    maxWidth: contentMaxWidth,
+    alignSelf: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+  },
   round: {
     width: touchTarget,
     height: touchTarget,
@@ -301,6 +349,8 @@ const styles = StyleSheet.create({
   },
   roundLime: { backgroundColor: colors.lime },
   pressed: { opacity: 0.65 },
+  list: { flex: 1, minHeight: 0 },
+  composerWrap: { backgroundColor: colors.bg },
   thread: {
     width: '100%',
     maxWidth: contentMaxWidth,
@@ -308,6 +358,10 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.lg,
+  },
+  threadInverted: {
+    flexGrow: 1,
+    justifyContent: 'flex-end',
   },
   moreRow: { alignItems: 'center', paddingBottom: spacing.sm },
   center: { flex: 1, justifyContent: 'center', paddingHorizontal: spacing.xxl },

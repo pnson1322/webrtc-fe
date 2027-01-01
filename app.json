@@ -37,6 +37,7 @@
         "android.permission.WAKE_LOCK",
         "android.permission.VIBRATE"
       ],
+      "softwareKeyboardLayoutMode": "resize",
       "predictiveBackGestureEnabled": false
     },
     "web": {

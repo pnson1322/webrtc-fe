@@ -1,29 +1,17 @@
-import { Platform } from 'react-native';
-
 import type { PickedAvatar } from '@/features/settings/pick-avatar';
 
 import { withApiAccess } from './api-auth-service';
 import { apiClient } from './api-client';
 import { authenticatedApiClient } from './authenticated-api-client';
+import { buildAvatarFormData } from './avatar-form';
 
 /** Mirrors AvatarDto in the OpenAPI contract. */
 export interface ApiAvatar {
   avatarUrl: string;
 }
 
-async function multipartBody(avatar: PickedAvatar): Promise<FormData> {
-  const body = new FormData();
-  if (Platform.OS === 'web') {
-    const response = await fetch(avatar.uri);
-    body.append('file', await response.blob(), avatar.name);
-  } else {
-    body.append('file', {
-      uri: avatar.uri,
-      name: avatar.name,
-      type: avatar.mimeType,
-    } as unknown as Blob);
-  }
-  return body;
+function multipartBody(avatar: PickedAvatar): Promise<FormData> {
+  return buildAvatarFormData(avatar);
 }
 
 /**

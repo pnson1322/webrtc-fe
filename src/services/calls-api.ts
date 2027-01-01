@@ -47,6 +47,7 @@ export interface BackendUserSummaryDto {
   id: string;
   username: string;
   displayName: string;
+  avatarUrl?: string | null;
 }
 
 export interface BackendUserProfileDto extends BackendUserSummaryDto {
@@ -72,6 +73,7 @@ export interface BackendChatRefDto {
 export interface BackendChatGroupDto {
   id: string;
   name: string;
+  avatarUrl?: string | null;
 }
 
 export interface BackendCallInfoDto {
@@ -145,6 +147,7 @@ function toUser(summary: BackendUserSummaryDto): User {
     username: summary.username,
     displayName: summary.displayName,
     avatarColor: pickAvatarColor(summary.id),
+    avatarUrl: summary.avatarUrl ?? undefined,
     isOnline: false,
   };
 }
@@ -159,7 +162,6 @@ function mapCallMessageStatus(
     case 'rejected':
       return 'declined';
     case 'missed':
-      return 'missed';
     case 'cancelled':
       return direction === 'outgoing' ? 'no_answer' : 'missed';
   }

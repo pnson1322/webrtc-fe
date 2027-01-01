@@ -57,6 +57,7 @@ export function ConversationAvatar({
     >
       {conversation.avatarUrl ? (
         <Image
+          key={conversation.avatarUrl}
           source={{ uri: conversation.avatarUrl }}
           style={[styles.image, { width: side, height: side }]}
           contentFit="cover"

@@ -1,11 +1,10 @@
-import { Platform } from 'react-native';
-
 import { env } from '@/config/env';
 import { colors } from '@/theme';
 import type { User } from '@/types';
 
 import { ApiError } from './api-client';
 import { authApi, type ApiUserProfile } from './auth-api';
+import { buildAvatarFormData } from './avatar-form';
 import {
   SessionExpiredError,
   type ApiSession,
@@ -191,15 +190,8 @@ function saveProfile(access: ApiAccess, profile: ApiUserProfile, completed = fal
   });
 }
 
-async function toAvatarForm(imageUri: string) {
-  const form = new FormData();
-  if (Platform.OS === 'web') {
-    form.append('file', await (await fetch(imageUri)).blob(), 'avatar.jpg');
-  } else {
-    // React Native reads the file from its uri when it sends the request.
-    form.append('file', { uri: imageUri, name: 'avatar.jpg', type: 'image/jpeg' } as never);
-  }
-  return form;
+function toAvatarForm(imageUri: string) {
+  return buildAvatarFormData({ uri: imageUri, name: 'avatar.jpg', mimeType: 'image/jpeg' });
 }
 
 const avatarErrors: Record<number, string> = {
@@ -218,7 +210,8 @@ export const apiAuthService: AuthService = {
         tokens = await authApi.signIn(credentials);
       } catch (error) {
         if (error instanceof ApiError && error.status === 403) {
-          return { purpose: 'verify-email', email: credentials.email };
+          await authApi.resendVerification(credentials.email).catch(() => {});
+          return { purpose: 'verify-email', email: credentials.email, sentAt: Date.now() };
         }
         throw error;
       }

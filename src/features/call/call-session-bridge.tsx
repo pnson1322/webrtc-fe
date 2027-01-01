@@ -33,10 +33,7 @@ import {
 } from '@/services/calls-api';
 import { CallSocketError, callsSocketClient } from '@/services/calls-socket';
 import { liveKitGroupEngine } from '@/services/livekit-group-engine';
-import {
-  getLatestRegisteredFid,
-  syncPushDeviceWithBackend,
-} from '@/services/push-device-service';
+import { syncPushDeviceWithBackend } from '@/services/push-device-service';
 import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius, spacing } from '@/theme';
 import type { User } from '@/types';
@@ -66,6 +63,7 @@ function mapSummaryToUser(summary: BackendUserSummaryDto): User {
     username: summary.username,
     displayName: summary.displayName,
     avatarColor: colorForId(summary.id),
+    avatarUrl: summary.avatarUrl ?? undefined,
     isOnline: true,
   };
 }
@@ -394,7 +392,7 @@ export function CallSessionBridge() {
         void callAudioSession.reassertCurrentRoute();
       }
 
-      if (Platform.OS === 'android' && !getLatestRegisteredFid()) {
+      if (Platform.OS === 'android') {
         void syncPushDeviceWithBackend();
       }
 
@@ -543,11 +541,11 @@ export function CallSessionBridge() {
         type: event.type,
         conversationId: event.groupId,
         title: groupTitle,
-        avatarUrl: '',
+        avatarUrl: matchedConversation?.avatarUrl || '',
         callerId: event.startedBy.id,
         callerUsername: event.startedBy.username,
         callerDisplayName: event.startedBy.displayName,
-        callerAvatarUrl: '',
+        callerAvatarUrl: event.startedBy.avatarUrl || '',
         receivedAtMs: Date.now(),
         notificationShown: false,
       });

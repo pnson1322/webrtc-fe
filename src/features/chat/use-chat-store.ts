@@ -2,9 +2,11 @@ import { create } from 'zustand';
 
 import { mockChatFriends } from '@/mocks/chat-data';
 import type { PickedAvatar } from '@/features/settings/pick-avatar';
+import { callsApi } from '@/services/calls-api';
 import { chatService, type SendMessageInput } from '@/services/chat';
+import { chatSocketClient } from '@/services/chat-socket';
 import { contactService } from '@/services/contact';
-import { toUserFriendlyError } from '@/services/user-friendly-error';
+import { toUserFriendlyAvatarError, toUserFriendlyError } from '@/services/user-friendly-error';
 import type { Conversation, Message, User } from '@/types';
 
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -16,6 +18,7 @@ interface ChatState {
   /** Cursor for the next (older) page of conversations; null means no more. */
   conversationsCursor: string | null;
   loadingMoreConversations: boolean;
+  groupError: string | null;
   friends: User[];
   /** Signed-in user, resolved from the session when the store starts. */
   currentUser: User | null;
@@ -34,6 +37,8 @@ interface ChatState {
   startRealtime: () => () => void;
   loadFriends: () => Promise<void>;
   loadConversations: () => Promise<void>;
+  loadConversation: (conversationId: string) => Promise<Conversation | null>;
+  refreshGroupCall: (groupId: string) => Promise<void>;
   loadMoreConversations: () => Promise<void>;
   loadMessages: (conversationId: string) => Promise<void>;
   loadMoreMessages: (conversationId: string) => Promise<void>;
@@ -88,16 +93,31 @@ let stopRealtime: () => void = () => {};
 function openRealtime(set: StoreSet, get: StoreGet): () => void {
   if (chatService.isMock) return () => {};
 
+  void chatSocketClient.connect().catch(() => {
+    // Sends and reconnect handlers retry when the network is back.
+  });
+
   const stopInbox = chatService.subscribeInbox((conversationId, message) => {
     const isOpen = get().activeConversationId === conversationId;
+    const isMine = message.senderId === get().currentUser?.id;
+    const shouldCountUnread = !isOpen && !isMine && message.type !== 'call_log';
+    const exists = get().conversations.some((conversation) => conversation.id === conversationId);
+
+    if (!exists) {
+      void get().loadConversations();
+    }
+
     set((state) => ({
       conversations: withLatestMessage(state.conversations, message)
         .map((conversation) =>
           conversation.id === conversationId
             ? {
                 ...conversation,
-                // A message in the thread on screen is already read.
-                unreadCount: isOpen ? 0 : conversation.unreadCount + 1,
+                unreadCount: isOpen
+                  ? 0
+                  : shouldCountUnread
+                    ? conversation.unreadCount + 1
+                    : conversation.unreadCount,
               }
             : conversation,
         )
@@ -139,6 +159,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   conversationsError: null,
   conversationsCursor: null,
   loadingMoreConversations: false,
+  groupError: null,
   // Friends come from the contact service. It is still a placeholder, so the
   // demo roster is used until Module 4 connects it.
   friends: mockChatFriends,
@@ -193,6 +214,48 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       });
     } catch (error) {
       set({ conversationsStatus: 'error', conversationsError: errorMessage(error) });
+    }
+  },
+
+  async loadConversation(conversationId) {
+    try {
+      const conversation = await chatService.getConversation(conversationId);
+      if (!conversation) return null;
+      set((state) => {
+        const exists = state.conversations.some((item) => item.id === conversationId);
+        return {
+          conversations: exists
+            ? state.conversations.map((item) =>
+                item.id === conversationId ? { ...item, ...conversation } : item,
+              )
+            : [conversation, ...state.conversations],
+        };
+      });
+      return conversation;
+    } catch {
+      return null;
+    }
+  },
+
+  async refreshGroupCall(groupId) {
+    if (chatService.isMock) return;
+    try {
+      const running = await callsApi.getRunningGroupCall(groupId);
+      const activeCall = running
+        ? {
+            callId: running.callId,
+            kind: (running.type === 'video' ? 'video' : 'voice') as 'voice' | 'video',
+            participantCount: running.participantCount,
+            startedAt: running.startedAt,
+          }
+        : undefined;
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === groupId ? { ...item, activeCall } : item,
+        ),
+      }));
+    } catch {
+      // Keep the existing banner state if the lookup fails transiently.
     }
   },
 
@@ -337,6 +400,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   async addMembers(conversationId, memberIds) {
+    set({ groupError: null });
     try {
       const conversation = await chatService.addMembers(conversationId, memberIds);
       set((state) => ({
@@ -345,7 +409,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         ),
       }));
       return conversation;
-    } catch {
+    } catch (error) {
+      set({ groupError: errorMessage(error) });
       return null;
     }
   },
@@ -389,6 +454,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   async setGroupAvatar(groupId, avatar) {
+    set({ groupError: null });
     try {
       const conversation = await chatService.setGroupAvatar(groupId, avatar);
       set((state) => ({
@@ -397,12 +463,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         ),
       }));
       return conversation;
-    } catch {
+    } catch (error) {
+      if (__DEV__) console.warn('[group-avatar] upload failed:', error);
+      set({ groupError: toUserFriendlyAvatarError(error, 'Không cập nhật được ảnh nhóm. Hãy thử lại.') });
       return null;
     }
   },
 
   async deleteGroupAvatar(groupId) {
+    set({ groupError: null });
     try {
       const conversation = await chatService.deleteGroupAvatar(groupId);
       set((state) => ({
@@ -411,7 +480,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         ),
       }));
       return conversation;
-    } catch {
+    } catch (error) {
+      if (__DEV__) console.warn('[group-avatar] delete failed:', error);
+      set({ groupError: toUserFriendlyAvatarError(error, 'Không xoá được ảnh nhóm. Hãy thử lại.') });
       return null;
     }
   },

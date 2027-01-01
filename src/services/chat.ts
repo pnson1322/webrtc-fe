@@ -75,6 +75,7 @@ export const chatBackendCapabilities = {
     'GET /api/chats',
     'GET /api/chats/users/{userId}/messages',
     'GET /api/chats/groups/{groupId}/messages',
+    'GET /api/groups',
     'GET /api/groups/{groupId}',
     'PATCH /api/groups/{groupId}',
     'DELETE /api/groups/{groupId}',

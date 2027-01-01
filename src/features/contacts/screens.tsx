@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import Check from 'lucide-react-native/icons/check';
 import Link2 from 'lucide-react-native/icons/link-2';
@@ -23,11 +23,13 @@ import {
 } from 'react-native';
 
 import { Avatar, Badge, Button, Card, EmptyState, ScreenContainer } from '@/components/ui';
-import { formatLastSeen } from '@/features/chat/format';
+import { formatConversationTime, formatLastSeen } from '@/features/chat/format';
 import { contentMaxWidth } from '@/features/chat/layout';
 import { useCallStore } from '@/features/call/store/call-store';
 import { ConfirmSheet } from '@/features/chat/components/confirm-sheet';
 import { useChatStore } from '@/features/chat/use-chat-store';
+import { chatService } from '@/services/chat';
+import { chatApi, type ApiGroupListItem } from '@/services/chat-api';
 import {
   contactService,
   type ContactSearchResult,
@@ -128,6 +130,7 @@ function groupLetter(displayName: string) {
 
 export function ContactsScreen() {
   const [friends, setFriends] = useState<User[]>([]);
+  const [groupList, setGroupList] = useState<ApiGroupListItem[]>([]);
   const [requests, setRequests] = useState<FriendRequest[]>([]);
   const [outgoing, setOutgoing] = useState<FriendRequest[]>([]);
   const [showOutgoing, setShowOutgoing] = useState(false);
@@ -147,12 +150,16 @@ export function ContactsScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [friendList, incoming, sent] = await Promise.all([
+      const [friendList, incoming, sent, groupsData] = await Promise.all([
         contactService.listFriends(),
         contactService.listRequests(),
         contactService.listOutgoingRequests().catch(() => [] as FriendRequest[]),
+        chatService.isMock
+          ? Promise.resolve([] as ApiGroupListItem[])
+          : chatApi.listGroups({ page: 1, limit: 50 }).catch(() => [] as ApiGroupListItem[]),
       ]);
       setFriends(friendList);
+      setGroupList(groupsData);
       setRequests(incoming.filter((request) => request.status === 'pending'));
       setOutgoing(sent.filter((request) => request.status === 'pending'));
     } catch (loadError) {
@@ -162,29 +169,11 @@ export function ContactsScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const [friendList, incoming, sent] = await Promise.all([
-          contactService.listFriends(),
-          contactService.listRequests(),
-          contactService.listOutgoingRequests().catch(() => [] as FriendRequest[]),
-        ]);
-        if (cancelled) return;
-        setFriends(friendList);
-        setRequests(incoming.filter((request) => request.status === 'pending'));
-        setOutgoing(sent.filter((request) => request.status === 'pending'));
-      } catch (loadError) {
-        if (!cancelled) setError(errorMessage(loadError));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
 
   const groups = useMemo(() => {
     const sorted = [...friends].sort((a, b) =>
@@ -366,6 +355,7 @@ export function ContactsScreen() {
                           {request.mutualCount > 0
                             ? `${request.mutualCount} bạn chung`
                             : `@${person.username}`}
+                          {request.createdAt ? ` · ${formatConversationTime(request.createdAt)}` : ''}
                         </Text>
                       </View>
                       <PillButton
@@ -426,6 +416,7 @@ export function ContactsScreen() {
                           </Text>
                           <Text numberOfLines={1} style={styles.rowSubtitle}>
                             {`@${person.username}`}
+                            {request.createdAt ? ` · ${formatConversationTime(request.createdAt)}` : ''}
                           </Text>
                         </View>
                         <PillButton
@@ -438,6 +429,42 @@ export function ContactsScreen() {
                       </View>
                     );
                   })}
+              </Card>
+            )}
+
+            {groupList.length > 0 && (
+              <Card style={styles.requestsCard}>
+                <View style={styles.requestsHeader}>
+                  <Text style={styles.requestsTitle}>Nhóm của bạn</Text>
+                  <Badge count={groupList.length} color="lime" />
+                </View>
+                {groupList.map((group) => (
+                  <Pressable
+                    key={group.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Mở nhóm ${group.name}`}
+                    onPress={() =>
+                      router.push({ pathname: '/chat/[id]', params: { id: group.id } })
+                    }
+                    style={({ pressed }) => [styles.requestRow, pressed && styles.pressed]}
+                  >
+                    <Avatar
+                      name={group.name}
+                      color={colors.sky}
+                      imageUrl={group.avatarUrl ?? undefined}
+                      size="md"
+                    />
+                    <View style={styles.rowCopy}>
+                      <Text numberOfLines={1} style={styles.rowTitle}>
+                        {group.name}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.rowSubtitle}>
+                        {`${group.memberCount} thành viên${group.myRole === 'owner' ? ' · Trưởng nhóm' : ''}`}
+                      </Text>
+                    </View>
+                    <MessageCircle size={18} color={colors.textMuted} />
+                  </Pressable>
+                ))}
               </Card>
             )}
 
@@ -553,6 +580,7 @@ export function UserSearchScreen() {
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const createConversation = useChatStore((state) => state.createConversation);
+  const loadFriendStrip = useChatStore((state) => state.loadFriends);
   const currentUser = useChatStore((state) => state.currentUser);
   const startRealtime = useChatStore((state) => state.startRealtime);
 
@@ -666,6 +694,9 @@ export function UserSearchScreen() {
     try {
       await contactService.respondRequest(user.id, status);
       updateRelationship(user.id, status === 'accepted' ? 'friends' : 'none');
+      if (status === 'accepted') {
+        void loadFriendStrip();
+      }
     } catch (respondError) {
       setError(errorMessage(respondError));
     } finally {
@@ -1047,4 +1078,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   inviteLinkText: { ...typography.bodySmall, color: colors.textSoft },
+  pressed: { opacity: 0.65 },
 });

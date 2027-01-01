@@ -145,7 +145,12 @@ export function NewChatScreen() {
                 onPress={() => toggle(friend)}
                 style={styles.chip}
               >
-                <Avatar name={friend.displayName} color={friend.avatarColor} size="sm" />
+                <Avatar
+                  name={friend.displayName}
+                  color={friend.avatarColor}
+                  imageUrl={friend.avatarUrl}
+                  size="sm"
+                />
                 <Text numberOfLines={1} style={styles.chipLabel}>
                   {friend.displayName}
                 </Text>
@@ -219,6 +224,7 @@ export function NewChatScreen() {
                   <Avatar
                     name={friend.displayName}
                     color={friend.avatarColor}
+                    imageUrl={friend.avatarUrl}
                     online={friend.isOnline}
                   />
                   <View style={styles.friendCopy}>

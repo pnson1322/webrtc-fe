@@ -371,8 +371,13 @@ export const realCallAdapter: CallService = {
     await callAudioSession.stopCallAudioSession();
 
     // Per backend rules, declining a group-call:started only silences locally; nothing is sent.
-    if (!isGroup && callId && callsSocketClient.isConnected()) {
-      await callsSocketClient.reject(callId).catch(() => {});
+    if (!isGroup && callId) {
+      if (!callsSocketClient.isConnected()) {
+        await callsSocketClient.connect().catch(() => {});
+      }
+      if (callsSocketClient.isConnected()) {
+        await callsSocketClient.reject(callId).catch(() => {});
+      }
     }
   },
 
