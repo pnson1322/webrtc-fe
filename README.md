@@ -29,6 +29,16 @@ Chế độ API dùng đăng nhập email, đăng ký, xác minh và gửi lại
 
 Xem [checklist test manual và bảng API còn thiếu](docs/module-1-api.md).
 
+## Firebase cho Android
+
+`google-services.json` không nằm trong Git. Tải file từ Firebase Console (app `com.webrtcfe.app`) và đặt ở thư mục gốc để build trên máy. File chỉ cần khi build Android, không cần khi chạy `npx expo start`.
+
+EAS Build không nhận file bị gitignore. Người có quyền trên project EAS chạy lệnh sau một lần cho mỗi môi trường `development`, `preview` và `production`:
+
+```bash
+npx eas-cli@latest env:set preview --name GOOGLE_SERVICES_JSON --type file --value ./google-services.json --visibility sensitive
+```
+
 ## Thử luồng mock
 
 1. Đăng nhập bằng email hoặc số điện thoại bất kỳ và mật khẩu từ 8 ký tự. Có thể thử Đăng ký (nhập lại mật khẩu và chọn đồng ý) hoặc Tiếp tục với Google để vào cùng luồng OTP.
