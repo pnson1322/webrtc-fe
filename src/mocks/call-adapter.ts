@@ -157,6 +157,7 @@ export const mockCallAdapter: CallService = {
 
   async switchCamera() {
     await wait(50);
+    return null;
   },
 
   async toggleSpeaker(callId, enabled) {

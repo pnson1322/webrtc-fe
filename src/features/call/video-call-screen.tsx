@@ -4,7 +4,6 @@ import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius } from '@/theme';
 
 import {
@@ -16,6 +15,7 @@ import {
   SignalQualityPill,
 } from './components';
 import { formatCallDuration, useCallSessionLifecycle } from './hooks/use-call-timer';
+import { useLocalStream, useRemoteStream } from './hooks/use-webrtc-streams';
 import { minimizeToChat } from './navigation';
 import { useCallStore } from './store/call-store';
 
@@ -75,8 +75,8 @@ export function VideoCallScreen() {
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
 
   const topOffset = Math.max(44, insets.top + 8);
-  const remoteStream = webRtcEngine.getRemoteStream();
-  const localStream = webRtcEngine.getLocalStream();
+  const remoteStream = useRemoteStream();
+  const localStream = useLocalStream();
 
   async function handleEndCall() {
     await endCurrentCall();

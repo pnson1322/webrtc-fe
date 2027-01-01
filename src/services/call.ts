@@ -47,7 +47,8 @@ export interface CallService {
   onIncomingCall(listener: (call: ActiveCall) => void): () => void;
   toggleMic(callId: string, enabled: boolean): Promise<void>;
   toggleCamera(callId: string, enabled: boolean): Promise<void>;
-  switchCamera(callId: string): Promise<void>;
+  /** Resolves to the live camera facing, or null when none could be opened. */
+  switchCamera(callId: string): Promise<'front' | 'back' | null>;
   toggleSpeaker(callId: string, enabled: boolean): Promise<void>;
   toggleHold(callId: string, onHold: boolean): Promise<void>;
   upgradeToVideo(callId: string): Promise<void>;

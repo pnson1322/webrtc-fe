@@ -29,12 +29,57 @@ export const MISSED_CALL_CHANNEL_ID = 'missed-calls';
 export const CALL_ACTION_ACCEPT = 'call_accept';
 export const CALL_ACTION_REJECT = 'call_reject';
 
+/**
+ * ROMs that block pushes to closed apps until the user allows autostart, keyed by
+ * Build.MANUFACTURER. There is no API to read or grant this, only screens to open.
+ */
+const AUTOSTART_ACTIVITIES: Record<string, readonly (readonly [string, string])[]> = (() => {
+  const xiaomi = [
+    ['com.miui.securitycenter', 'com.miui.permcenter.autostart.AutoStartManagementActivity'],
+  ] as const;
+  const oppo = [
+    ['com.coloros.safecenter', 'com.coloros.safecenter.permission.startup.StartupAppListActivity'],
+    ['com.coloros.safecenter', 'com.coloros.safecenter.startupapp.StartupAppListActivity'],
+    ['com.oppo.safe', 'com.oppo.safe.permission.startup.StartupAppListActivity'],
+  ] as const;
+  const vivo = [
+    ['com.vivo.permissionmanager', 'com.vivo.permissionmanager.activity.BgStartUpManagerActivity'],
+    ['com.iqoo.secure', 'com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity'],
+    ['com.iqoo.secure', 'com.iqoo.secure.ui.phoneoptimize.BgStartUpManager'],
+  ] as const;
+  const huawei = [
+    [
+      'com.huawei.systemmanager',
+      'com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity',
+    ],
+    ['com.huawei.systemmanager', 'com.huawei.systemmanager.optimize.process.ProtectActivity'],
+  ] as const;
+  const honor = [
+    [
+      'com.hihonor.systemmanager',
+      'com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity',
+    ],
+    ...huawei,
+  ] as const;
+  const oneplus = [
+    [
+      'com.oneplus.security',
+      'com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity',
+    ],
+    ...oppo,
+  ] as const;
+  return { xiaomi, redmi: xiaomi, poco: xiaomi, oppo, realme: oppo, oneplus, vivo, huawei, honor };
+})();
+
 export interface AndroidCallAlertStatus {
   notificationsEnabled: boolean;
   fullScreenIntentSupported: boolean;
   fullScreenIntentEnabled: boolean;
   batteryOptimizationEnabled: boolean;
   powerManagerActivityAvailable: boolean;
+  /** The ROM is known to block calls to closed apps until the user allows autostart. */
+  needsAutostartPermission: boolean;
+  isXiaomi: boolean;
   manufacturer: string;
 }
 
@@ -296,6 +341,35 @@ async function displayFullScreenIncomingNotification(
       ],
     },
   });
+}
+
+/**
+ * Rings for a call that arrived over the socket while the app is in the background, without
+ * waiting for the FCM push, which some vendor ROMs delay or drop. Uses the same notification id
+ * as the push, so receiving both never shows two alerts.
+ */
+export async function ringActiveIncomingCallInBackground(callId: string): Promise<boolean> {
+  if (Platform.OS !== 'android' || !loadNotifyKit()) return false;
+  const record = getActiveIncomingCallSync();
+  if (!record || record.callId !== callId) return false;
+
+  const shown = { ...record, notificationShown: true };
+  await setActiveIncomingCall(shown);
+  try {
+    await displayFullScreenIncomingNotification(shown);
+  } catch {
+    await setActiveIncomingCall(record);
+    return false;
+  }
+
+  if (await isCallIdEnded(callId)) {
+    // The caller hung up while the notification was being posted.
+    await cancelIncomingCallNotification(callId);
+    await clearActiveIncomingCall(callId);
+  } else {
+    scheduleAutoDismissTimer(callId);
+  }
+  return true;
 }
 
 async function displaySilentMissedCallNotification(
@@ -645,6 +719,9 @@ export async function getAndroidCallAlertStatus(): Promise<AndroidCallAlertStatu
       settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
       settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
 
+    const manufacturer = powerManagerInfo.manufacturer ?? '';
+    const autostartTargets = AUTOSTART_ACTIVITIES[manufacturer.toLowerCase()];
+
     return {
       notificationsEnabled,
       fullScreenIntentSupported: fsi !== AndroidNotificationSetting.NOT_SUPPORTED,
@@ -653,8 +730,10 @@ export async function getAndroidCallAlertStatus(): Promise<AndroidCallAlertStatu
         fsi === AndroidNotificationSetting.NOT_SUPPORTED ||
         fsi === AndroidNotificationSetting.ENABLED,
       batteryOptimizationEnabled,
-      powerManagerActivityAvailable: Boolean(powerManagerInfo.activity),
-      manufacturer: powerManagerInfo.manufacturer ?? '',
+      powerManagerActivityAvailable: Boolean(autostartTargets || powerManagerInfo.activity),
+      needsAutostartPermission: Boolean(autostartTargets),
+      isXiaomi: autostartTargets !== undefined && autostartTargets === AUTOSTART_ACTIVITIES.xiaomi,
+      manufacturer,
     };
   } catch {
     return null;
@@ -700,8 +779,32 @@ export async function openAndroidBatteryOptimizationSettings(): Promise<void> {
   await Linking.openSettings();
 }
 
-export async function openAndroidPowerManagerSettings(): Promise<void> {
+async function openFirstAvailableActivity(
+  targets: readonly (readonly [packageName: string, className: string])[],
+): Promise<boolean> {
+  const IntentLauncher = await import('expo-intent-launcher');
+  for (const [packageName, className] of targets) {
+    try {
+      await IntentLauncher.startActivityAsync('android.intent.action.MAIN', {
+        packageName,
+        className,
+      });
+      return true;
+    } catch {
+      // This ROM version does not ship that screen, try the next one.
+    }
+  }
+  return false;
+}
+
+/** Opens the vendor screen that lets the app be started by a push after it was closed. */
+export async function openAndroidPowerManagerSettings(manufacturer: string): Promise<void> {
   if (Platform.OS !== 'android') return;
+  const targets = AUTOSTART_ACTIVITIES[manufacturer.toLowerCase()];
+  if (targets) {
+    if (!(await openFirstAvailableActivity(targets))) await Linking.openSettings();
+    return;
+  }
   const nk = loadNotifyKit();
   if (nk) {
     await nk.default.openPowerManagerSettings().catch(() => {
@@ -710,4 +813,31 @@ export async function openAndroidPowerManagerSettings(): Promise<void> {
     return;
   }
   await openAndroidBatteryOptimizationSettings();
+}
+
+/** MIUI/HyperOS: "Show on Lock screen" and "Open new windows while running in the background". */
+export async function openXiaomiPermissionSettings(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  const packageName = Constants.expoConfig?.android?.package || 'com.webrtcfe.app';
+  try {
+    const IntentLauncher = await import('expo-intent-launcher');
+    await IntentLauncher.startActivityAsync('miui.intent.action.APP_PERM_EDITOR', {
+      packageName: 'com.miui.securitycenter',
+      className: 'com.miui.permcenter.permissions.PermissionsEditorActivity',
+      extra: { extra_pkgname: packageName },
+    });
+  } catch {
+    await Linking.openSettings();
+  }
+}
+
+export async function openAndroidNotificationSettings(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  const nk = loadNotifyKit();
+  try {
+    if (!nk) throw new Error('NotifyKit unavailable');
+    await nk.default.openNotificationSettings();
+  } catch {
+    await Linking.openSettings();
+  }
 }

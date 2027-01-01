@@ -11,7 +11,9 @@ import {
   getAndroidCallAlertStatus,
   openAndroidBatteryOptimizationSettings,
   openAndroidFullScreenIntentSettings,
+  openAndroidNotificationSettings,
   openAndroidPowerManagerSettings,
+  openXiaomiPermissionSettings,
   type AndroidCallAlertStatus,
 } from '@/services/call-push-handler';
 import { contactService } from '@/services/contact';
@@ -186,9 +188,15 @@ export function SettingsScreen() {
         <View>
           <SectionLabel>Đổ chuông nền (Android)</SectionLabel>
           <RowCard>
+            <LinkRow
+              first
+              strong
+              label="Thông báo"
+              value={androidCallStatus.notificationsEnabled ? 'Đã bật' : 'Chưa bật'}
+              onPress={() => void openAndroidNotificationSettings()}
+            />
             {androidCallStatus.fullScreenIntentSupported ? (
               <LinkRow
-                first
                 strong
                 label="Hiện toàn màn hình khi khóa"
                 value={androidCallStatus.fullScreenIntentEnabled ? 'Đã bật' : 'Chưa bật'}
@@ -196,7 +204,6 @@ export function SettingsScreen() {
               />
             ) : null}
             <LinkRow
-              first={!androidCallStatus.fullScreenIntentSupported}
               strong
               label="Tối ưu pin"
               value={androidCallStatus.batteryOptimizationEnabled ? 'Nên tắt' : 'Không giới hạn'}
@@ -207,13 +214,24 @@ export function SettingsScreen() {
                 strong
                 label="Tự khởi chạy / tiết kiệm pin hãng"
                 value={androidCallStatus.manufacturer || 'Mở cài đặt'}
-                onPress={() => void openAndroidPowerManagerSettings()}
+                onPress={() => void openAndroidPowerManagerSettings(androidCallStatus.manufacturer)}
+              />
+            ) : null}
+            {androidCallStatus.isXiaomi ? (
+              <LinkRow
+                strong
+                label="Hiện trên màn hình khoá / cửa sổ bật lên"
+                value="Mở cài đặt"
+                onPress={() => void openXiaomiPermissionSettings()}
               />
             ) : null}
           </RowCard>
           <Text style={styles.androidHint}>
             Để đổ chuông ổn định khi tắt màn hình hoặc đóng ứng dụng, hãy bật quyền toàn màn hình và
             tắt tối ưu pin cho ứng dụng.
+            {androidCallStatus.needsAutostartPermission
+              ? ` Máy ${androidCallStatus.manufacturer} còn chặn ứng dụng đã đóng nhận cuộc gọi cho tới khi bạn cho phép tự khởi chạy.`
+              : ''}
           </Text>
         </View>
       ) : null}

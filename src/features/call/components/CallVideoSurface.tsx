@@ -67,6 +67,9 @@ export const CallVideoSurface = memo(function CallVideoSurface({
   zOrder = 0,
   style,
 }: CallVideoSurfaceProps) {
+  // Tracks are added to the same stream object, so reads from it must not be cached by reference.
+  'use no memo';
+
   const streamObj = stream as StreamLike | null | undefined;
   const hasEnabledTrack = Boolean(
     streamObj?.getVideoTracks && streamObj.getVideoTracks().some((t) => t.enabled),

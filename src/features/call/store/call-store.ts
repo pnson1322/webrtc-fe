@@ -433,6 +433,7 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       participants: nextParticipants,
       micEnabled: true,
       cameraEnabled: kind === 'video',
+      cameraFacing: 'front',
       remoteMicEnabled: true,
       remoteCameraEnabled: kind === 'video',
       speakerOn: kind === 'video' || isGroup,
@@ -549,6 +550,7 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       participants: isApiCallEnabled ? [] : buildGroupParticipants(members, selfUser),
       micEnabled: true,
       cameraEnabled: kind === 'video',
+      cameraFacing: 'front',
       speakerOn: true,
       isOnHold: false,
       connectedAtMs: null,
@@ -947,6 +949,10 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
         });
         return false;
       }
+      if (!res.ok) {
+        set({ busyAction: null });
+        return false;
+      }
 
       await callService.toggleCamera(state.callId, next).catch(() => {});
       set((prev) => ({
@@ -983,21 +989,34 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
     if (!state.cameraEnabled || state.busyAction === 'switching-camera') return;
 
     const nextFacing = state.cameraFacing === 'front' ? 'back' : 'front';
-    set({ busyAction: 'switching-camera', cameraFacing: nextFacing });
-    try {
-      const settings = useSettingsStore.getState().settings;
-      if (state.isGroup && isApiCallEnabled) {
-        await callService.switchCamera(state.callId).catch(() => {});
-      } else {
-        await webRtcEngine.switchCamera(settings, nextFacing);
-      }
+    const mySeq = sessionSeq;
+    set({ busyAction: 'switching-camera' });
+    const settings = useSettingsStore.getState().settings;
+    const isLiveKit = state.isGroup && isApiCallEnabled;
+    const facing = await (
+      isLiveKit
+        ? callService.switchCamera(state.callId)
+        : webRtcEngine.switchCamera(settings, nextFacing)
+    ).catch(() => null);
+    if (mySeq !== sessionSeq) return;
+
+    if (facing) {
       set((prev) => ({
         busyAction: null,
+        cameraFacing: facing,
         streamVersion: prev.streamVersion + 1,
       }));
-    } catch {
-      set({ busyAction: null });
+      return;
     }
+
+    // Neither camera could be reopened: show it as off here and on the peer's screen.
+    set((prev) => ({
+      busyAction: null,
+      cameraEnabled: false,
+      streamVersion: prev.streamVersion + 1,
+      participants: prev.participants.map((p) => (p.isSelf ? { ...p, cameraEnabled: false } : p)),
+    }));
+    if (!isLiveKit) await callService.toggleCamera(state.callId, false).catch(() => {});
   },
 
   toggleSpeaker: async () => {
@@ -1037,6 +1056,10 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
           context: 'in-call',
         },
       });
+      return false;
+    }
+    if (!res.ok) {
+      set({ busyAction: null });
       return false;
     }
 
@@ -1285,6 +1308,7 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       participants: buildDirectParticipants(caller, selfUser, kind === 'video'),
       micEnabled: true,
       cameraEnabled: kind === 'video',
+      cameraFacing: 'front',
       remoteMicEnabled: true,
       remoteCameraEnabled: kind === 'video',
       speakerOn: true,
@@ -1324,6 +1348,7 @@ export const useCallStore = create<CallStoreState>()((set, get) => ({
       participants: buildGroupParticipants([startedBy], selfUser),
       micEnabled: true,
       cameraEnabled: kind === 'video',
+      cameraFacing: 'front',
       remoteMicEnabled: true,
       remoteCameraEnabled: kind === 'video',
       speakerOn: true,

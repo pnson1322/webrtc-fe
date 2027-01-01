@@ -231,29 +231,35 @@ class LiveKitGroupEngine {
     this.emitParticipants();
   }
 
-  async switchCamera(): Promise<void> {
-    if (!this.room || !this.cameraEnabled) return;
-    const nextFacing = this.facingMode === 'user' ? 'environment' : 'user';
-    this.facingMode = nextFacing;
+  /** Returns the facing that is live afterwards, or null when no camera could be opened. */
+  async switchCamera(): Promise<'front' | 'back' | null> {
+    const room = this.room;
+    if (!room || !this.cameraEnabled) return null;
 
-    const camPub = this.room.localParticipant.getTrackPublication(Track.Source.Camera);
-    const localTrack = camPub?.track as LocalVideoTrack | undefined;
-    if (!localTrack) return;
-
-    const rawTrack = localTrack.mediaStreamTrack as
-      | (MediaStreamTrack & { _switchCamera?: () => void })
+    const track = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track as
+      | LocalVideoTrack
       | undefined;
+    if (!track) return null;
 
-    if (Platform.OS !== 'web' && rawTrack && typeof rawTrack._switchCamera === 'function') {
-      rawTrack._switchCamera();
-      this.emitParticipants();
-      return;
+    // restartTrack() captures a new track. The native _switchCamera() keeps the original camera.
+    const previousFacing = this.facingMode;
+    const nextFacing = previousFacing === 'user' ? 'environment' : 'user';
+    for (const facingMode of [nextFacing, previousFacing] as const) {
+      try {
+        await track.restartTrack({ facingMode });
+        if (this.room !== room) return null;
+        const actual = track.mediaStreamTrack.getSettings().facingMode;
+        this.facingMode = actual === 'user' || actual === 'environment' ? actual : facingMode;
+        this.emitParticipants();
+        return this.facingMode === 'user' ? 'front' : 'back';
+      } catch {
+        if (this.room !== room) return null;
+        // Try to reopen the previous camera.
+      }
     }
 
-    if (typeof localTrack.restartTrack === 'function') {
-      await localTrack.restartTrack({ facingMode: nextFacing }).catch(() => {});
-      this.emitParticipants();
-    }
+    await this.setCameraEnabled(false).catch(() => {});
+    return null;
   }
 
   async setHold(onHold: boolean): Promise<void> {

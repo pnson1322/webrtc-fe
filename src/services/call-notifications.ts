@@ -2,7 +2,10 @@ import { AppState, Platform } from 'react-native';
 
 import type { CallKind } from '@/types';
 
-import { cancelIncomingCallNotification } from './call-push-handler';
+import {
+  cancelIncomingCallNotification,
+  ringActiveIncomingCallInBackground,
+} from './call-push-handler';
 import { getActiveIncomingCallSync } from './call-push-state';
 
 const INCOMING_CHANNEL_ID = 'incoming-calls-fallback';
@@ -65,6 +68,7 @@ class CallNotificationsService {
     if (Platform.OS === 'android' && active?.callId === input.callId && active.notificationShown) {
       return;
     }
+    if (await ringActiveIncomingCallInBackground(input.callId)) return;
 
     const Notifications = await this.loadModule();
     if (!Notifications) return;

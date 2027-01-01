@@ -4,7 +4,6 @@ import { memo } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius } from '@/theme';
 
 import {
@@ -14,6 +13,7 @@ import {
   PermissionDeniedModal,
 } from './components';
 import { formatCallDuration, useCallSessionLifecycle } from './hooks/use-call-timer';
+import { useLocalStream } from './hooks/use-webrtc-streams';
 import { minimizeToChat } from './navigation';
 import { useCallStore } from './store/call-store';
 import type { CallParticipant } from './types';
@@ -134,7 +134,7 @@ export function GroupCallScreen() {
   const endCurrentCall = useCallStore((s) => s.endCurrentCall);
   const closePermissionModal = useCallStore((s) => s.closePermissionModal);
 
-  const localStream = webRtcEngine.getLocalStream();
+  const localStream = useLocalStream();
   const isSingle = participants.length <= 1;
 
   async function handleEndCall() {

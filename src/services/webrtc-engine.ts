@@ -152,8 +152,7 @@ interface MinimalTrack {
   enabled: boolean;
   stop: () => void;
   onended: (() => void) | null;
-  getSettings?: () => { width?: number; height?: number };
-  _switchCamera?: () => void;
+  getSettings?: () => { width?: number; height?: number; facingMode?: string };
   _setVolume?: (volume: number) => void;
 }
 
@@ -769,6 +768,15 @@ class WebRtcEngine {
                 'Quyền truy cập Camera bị từ chối. Bạn có thể mở Cài đặt để bật quyền hoặc tiếp tục chỉ gọi thoại.',
             };
           }
+          if (this.isP2pSignalingActive()) {
+            // Do not tell the peer the camera is on when it could not be opened.
+            this.cameraOn = false;
+            return {
+              ok: false,
+              reason: 'unavailable',
+              message: 'Không thể mở Camera trên thiết bị.',
+            };
+          }
           return { ok: true, mode: 'mock' };
         }
       }
@@ -808,44 +816,73 @@ class WebRtcEngine {
     this.emitStreamChange();
   }
 
+  /**
+   * Flips between the front and back cameras by capturing a new track and swapping it into the
+   * sender. The native `_switchCamera()` helper cannot be used: applyConstraints() in
+   * @livekit/react-native-webrtc 150 always keeps the facingMode the track was captured with.
+   *
+   * Returns the facing that is live afterwards, or null when no camera could be opened.
+   */
   async switchCamera(
     settings: Pick<AppSettings, 'noiseSuppression' | 'videoQuality'>,
     nextFacing: 'front' | 'back',
-  ): Promise<void> {
-    if (!this.cameraOn) return;
-
-    // On native @livekit/react-native-webrtc, tracks expose _switchCamera().
-    if (Platform.OS !== 'web') {
-      const videoTrack = this.localStream?.getVideoTracks()[0];
-      if (videoTrack && typeof videoTrack._switchCamera === 'function') {
-        videoTrack._switchCamera();
-        this.emitStreamChange();
-      }
-      return;
-    }
-
+  ): Promise<'front' | 'back' | null> {
     const mediaDevices = getPlatformMediaDevices();
-    if (!mediaDevices) return;
+    if (!mediaDevices || !this.localStream) return nextFacing;
+    if (!this.cameraOn) return null;
 
-    try {
-      const constraints = buildMediaConstraints('video', settings, nextFacing);
-      const nextStream = await mediaDevices.getUserMedia({
-        audio: false,
-        video: constraints.video,
-      });
-      const nextTrack = nextStream.getVideoTracks()[0];
-      if (!nextTrack) return;
+    const pc = this.peerPc ?? this.senderPc;
+    const sender =
+      this.videoSender ?? pc?.getSenders().find((s) => s.track?.kind === 'video') ?? null;
+    this.videoSender = sender;
 
-      for (const oldTrack of this.localStream?.getVideoTracks() ?? []) {
-        oldTrack.stop();
-      }
-      const audioTracks = this.localStream?.getAudioTracks() ?? [];
-      this.localStream = this.combineTracks([...audioTracks, nextTrack]);
-      await this.rebindVideoTrack(nextTrack);
-      this.emitStreamChange();
-    } catch {
-      // Ignore camera flip failures on single-camera devices.
+    // Most phones cannot open both cameras at once, so release the old one first.
+    const oldTracks = this.localStream.getVideoTracks();
+    const audioOnlyStream = this.combineTracks(this.localStream.getAudioTracks());
+    this.localStream = audioOnlyStream;
+    await sender?.replaceTrack(null).catch(() => {});
+    for (const track of oldTracks) {
+      track.stop();
     }
+
+    // False once the call ended or the camera was turned off while we were waiting.
+    const isCurrent = () => this.localStream === audioOnlyStream && this.cameraOn;
+    const previousFacing = nextFacing === 'front' ? 'back' : 'front';
+
+    for (const facing of [nextFacing, previousFacing] as const) {
+      if (!isCurrent()) return null;
+      try {
+        const stream = await mediaDevices.getUserMedia({
+          audio: false,
+          video: buildMediaConstraints('video', settings, facing).video,
+        });
+        const track = stream.getVideoTracks()[0];
+        if (!track) continue;
+        if (!isCurrent()) {
+          track.stop();
+          return null;
+        }
+
+        track.enabled = !this.onHold;
+        this.localStream = this.combineTracks([...audioOnlyStream.getAudioTracks(), track]);
+        await this.rebindVideoTrack(track);
+        this.emitStreamChange();
+
+        // Devices with a single camera silently fall back to the one they have.
+        const actual = track.getSettings?.().facingMode;
+        if (actual === 'environment') return 'back';
+        if (actual === 'user') return 'front';
+        return facing;
+      } catch {
+        // Try to reopen the previous camera.
+      }
+    }
+
+    if (isCurrent()) {
+      this.cameraOn = false;
+      this.emitStreamChange();
+    }
+    return null;
   }
 
   async setHold(onHold: boolean): Promise<void> {

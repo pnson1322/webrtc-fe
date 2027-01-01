@@ -456,10 +456,11 @@ export const realCallAdapter: CallService = {
     }
   },
 
-  async switchCamera(): Promise<void> {
-    if (activeContext?.isGroup) {
-      await liveKitGroupEngine.switchCamera();
-    }
+  async switchCamera() {
+    if (!activeContext?.isGroup) return null;
+    const facing = await liveKitGroupEngine.switchCamera();
+    if (!facing && activeContext) activeContext.cameraEnabled = false;
+    return facing;
   },
 
   async toggleSpeaker(_callId, enabled): Promise<void> {

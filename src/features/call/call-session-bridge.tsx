@@ -38,6 +38,7 @@ import { webRtcEngine } from '@/services/webrtc-engine';
 import { colors, fontFamily, radius, spacing } from '@/theme';
 import type { User } from '@/types';
 
+import { CallAlertSetupPrompt } from './components/CallAlertSetupPrompt';
 import { formatCallDuration } from './hooks/use-call-timer';
 import { useCallStore } from './store/call-store';
 
@@ -780,7 +781,12 @@ export function CallSessionBridge() {
     };
   }, [status, user]);
 
-  return <ActiveCallReturnBar />;
+  return (
+    <>
+      {status === 'ready' && Platform.OS === 'android' ? <CallAlertSetupPrompt /> : null}
+      <ActiveCallReturnBar />
+    </>
+  );
 }
 
 const styles = StyleSheet.create({
